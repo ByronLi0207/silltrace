@@ -15,6 +15,16 @@ test('createGrid copies row-major elevations and derives finite bounds', () => {
   });
 });
 
+test('createGrid copies Float32 raster values and missing cells without changing their stored elevations', () => {
+  const input = new Float32Array([NaN, -2.125, 0.3]);
+  const stored = input[2];
+  const grid = createGrid(3, 1, input);
+  input[2] = 10;
+  assert.deepEqual(grid.elevations, new Float64Array([NaN, -2.125, stored]));
+  assert.equal(grid.max, stored);
+  assert.equal(trace(solve(grid, [1]), 2).level, stored);
+});
+
 test('createGrid rejects dimensions, lengths, and invalid elevation values', () => {
   assert.equal(MAX_CELLS, 250_000);
   assert.equal(MAX_DIMENSION, 1_000);

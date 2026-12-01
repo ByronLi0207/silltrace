@@ -28,8 +28,9 @@ function checkElevation(value, row, column) {
 export function createGrid(width, height, elevations) {
   checkSize(width, height);
   const count = width * height;
-  if ((!Array.isArray(elevations) && !(elevations instanceof Float64Array)) || elevations.length !== count) {
-    throw new TypeError('Grid requires ' + count + ' elevations in an array or Float64Array.');
+  const supported = Array.isArray(elevations) || elevations instanceof Float32Array || elevations instanceof Float64Array;
+  if (!supported || elevations.length !== count) {
+    throw new TypeError('Grid requires ' + count + ' elevations in an array, Float32Array, or Float64Array.');
   }
   const copy = new Float64Array(count);
   let min = Infinity;
