@@ -7,7 +7,6 @@ const PLOT_COLORS = {
 };
 
 const number = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 8 });
-const axisNumber = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 });
 
 export function format(value) {
   if (value !== 0 && Math.abs(value) < 0.00001) return value.toExponential(4);
@@ -16,10 +15,6 @@ export function format(value) {
 
 function clamp(value, low, high) {
   return Math.min(high, Math.max(low, value));
-}
-
-function mix(from, to, fraction) {
-  return from.map((channel, i) => channel + (to[i] - channel) * fraction);
 }
 
 function contextFor(canvas) {
@@ -34,7 +29,7 @@ function contextFor(canvas) {
   const context = canvas.getContext('2d');
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   context.clearRect(0, 0, width, height);
-  return { context, width, height };
+  return { context, width, height, dpr };
 }
 
 function axisOffset(viewLength, rasterLength, focus) {
@@ -68,51 +63,66 @@ const WATER_DEEP = [10, 56, 81];
 const ISO_SHALLOW = [201, 145, 77];
 const ISO_DEEP = [117, 75, 40];
 const MISSING = [49, 65, 72];
+const terrainStyles = new WeakMap();
 
-function terrainPixels(context, state) {
-  const { grid, level, result, layer } = state;
+function paintColor(data, offset, from, to, fraction, shade) {
+  for (let channel = 0; channel < 3; channel++) {
+    data[offset + channel] = (from[channel] + (to[channel] - from[channel]) * fraction) * shade;
+  }
+  data[offset + 3] = 255;
+}
+
+function terrainStyle(grid) {
+  const cached = terrainStyles.get(grid);
+  if (cached) return cached;
   const { width, height, elevations, min, max } = grid;
-  const image = context.createImageData(width, height);
   const span = max - min || 1;
-  const terrainScale = span / 18;
-  const contourStep = span / 23;
+  const heights = elevations.map(value => (value - min) / span);
+  const dry = new Uint8ClampedArray(elevations.length * 4);
+  const waterShade = new Float32Array(elevations.length);
+  const isolatedShade = new Float32Array(elevations.length);
 
-  for (let index = 0; index < elevations.length; index++) {
-    const z = elevations[index];
+  for (let index = 0; index < heights.length; index++) {
+    const z = heights[index];
     const x = index % width;
     const y = Math.floor(index / width);
-    let color = MISSING;
-    let shade = (x + y) % 3 === 0 ? 0.74 : 1;
-    if (Number.isFinite(z)) {
-      const east = elevations[x + 1 < width ? index + 1 : index];
-      const west = elevations[x > 0 ? index - 1 : index];
-      const north = elevations[y > 0 ? index - width : index];
-      const south = elevations[y + 1 < height ? index + width : index];
-      const dz = (next) => Number.isFinite(next) ? next - z : 0;
-      const gradient = ((dz(east) - dz(west)) - (dz(south) - dz(north))) / terrainScale;
-      const contour = Math.floor((z - min) / contourStep);
-      const edgeContour = [east, south].some((next) => (
-        Number.isFinite(next) && Math.floor((next - min) / contourStep) > contour
-      ));
-      const connected = result.levels[index] <= level;
-      if (z <= level && (layer === 'elevation' || connected)) {
-        color = mix(WATER_SHALLOW, WATER_DEEP, clamp((level - z) / (span * 0.27), 0, 1));
-        shade = edgeContour ? 0.96 : 1;
-      } else if (z <= level) {
-        color = mix(ISO_SHALLOW, ISO_DEEP, clamp((level - z) / (span * 0.26), 0, 1));
-        shade = clamp(1 + gradient * 0.14, 0.77, 1.19) * ((x + y) % 6 === 0 ? 0.79 : 1);
-      } else {
-        color = mix(ABOVE_LOW, ABOVE_HIGH, clamp(((z - min) / span) ** 1.25, 0, 1));
-        shade = clamp(1 + gradient * 0.67, 0.51, 1.42) * (edgeContour ? 0.79 : 1);
-      }
+    if (Number.isNaN(z)) {
+      paintColor(dry, index * 4, MISSING, MISSING, 0, (x + y) % 3 === 0 ? 0.74 : 1);
+      continue;
     }
-    const offset = index * 4;
-    image.data[offset] = color[0] * shade;
-    image.data[offset + 1] = color[1] * shade;
-    image.data[offset + 2] = color[2] * shade;
-    image.data[offset + 3] = 255;
+    const east = heights[x + 1 < width ? index + 1 : index];
+    const west = heights[x > 0 ? index - 1 : index];
+    const north = heights[y > 0 ? index - width : index];
+    const south = heights[y + 1 < height ? index + width : index];
+    const dx = (Number.isNaN(east) ? z : east) - (Number.isNaN(west) ? z : west);
+    const dy = (Number.isNaN(south) ? z : south) - (Number.isNaN(north) ? z : north);
+    const gradient = (dx - dy) * 18;
+    const contour = Math.floor(z * 23);
+    const edgeContour = Math.floor(east * 23) > contour || Math.floor(south * 23) > contour;
+    const dryShade = clamp(1 + gradient * 0.67, 0.51, 1.42) * (edgeContour ? 0.79 : 1);
+    paintColor(dry, index * 4, ABOVE_LOW, ABOVE_HIGH, z ** 1.25, dryShade);
+    waterShade[index] = edgeContour ? 0.96 : 1;
+    isolatedShade[index] = clamp(1 + gradient * 0.14, 0.77, 1.19) * ((x + y) % 6 === 0 ? 0.79 : 1);
   }
-  return image;
+  const style = { span, dry, waterShade, isolatedShade };
+  terrainStyles.set(grid, style);
+  return style;
+}
+
+function paintTerrain(image, { grid, level, result, layer }) {
+  const { span, dry, waterShade, isolatedShade } = terrainStyle(grid);
+  const { elevations } = grid;
+  image.data.set(dry);
+  for (let index = 0; index < elevations.length; index++) {
+    const z = elevations[index];
+    if (!(z <= level)) continue;
+    const depth = (level - z) / span;
+    if (layer === 'elevation' || result.levels[index] <= level) {
+      paintColor(image.data, index * 4, WATER_SHALLOW, WATER_DEEP, Math.min(depth / 0.27, 1), waterShade[index]);
+    } else {
+      paintColor(image.data, index * 4, ISO_SHALLOW, ISO_DEEP, Math.min(depth / 0.26, 1), isolatedShade[index]);
+    }
+  }
 }
 
 function circle(context, x, y, radius, fill, stroke) {
@@ -143,18 +153,54 @@ function mapLabel(context, text, [x, y], bounds, color, placement) {
   context.fillText(text, labelX + 6.5, labelY + 9.5);
 }
 
+function drawVisibleRoute(context, cells, xy, bounds) {
+  const border = 4;
+  let [lastX, lastY] = xy(cells[0]);
+  let drawing = false;
+  context.beginPath();
+  for (let step = 1; step < cells.length; step++) {
+    const [x, y] = xy(cells[step]);
+    const visible = Math.max(lastX, x) >= bounds.left - border && Math.min(lastX, x) <= bounds.right + border
+      && Math.max(lastY, y) >= bounds.top - border && Math.min(lastY, y) <= bounds.bottom + border;
+    if (visible) {
+      if (!drawing) context.moveTo(lastX, lastY);
+      context.lineTo(x, y);
+    }
+    drawing = visible;
+    lastX = x;
+    lastY = y;
+  }
+  context.lineJoin = 'round';
+  context.strokeStyle = '#0c1a22dd';
+  context.lineWidth = 4;
+  context.stroke();
+  context.setLineDash([5, 3]);
+  context.lineWidth = 1.65;
+  context.strokeStyle = '#f1f7ea';
+  context.stroke();
+  context.setLineDash([]);
+}
+
 export function createMapRenderer(canvas) {
   const raster = document.createElement('canvas');
   const backdrop = raster.getContext('2d');
+  const overlay = document.createElement('canvas');
+  const overlayContext = overlay.getContext('2d');
   let lastRaster;
+  let lastOverlay;
+  let image;
   return (state) => {
-    const { context, width, height } = contextFor(canvas);
+    const { context, width, height, dpr } = contextFor(canvas);
     const { grid, result, level, layer, route, target, zoom } = state;
-    const key = [result, level, layer];
-    if (!lastRaster || key.some((value, i) => value !== lastRaster[i])) {
+    const key = [grid, result, level, layer];
+    if (!lastRaster || grid !== lastRaster[0]) {
       raster.width = grid.width;
       raster.height = grid.height;
-      backdrop.putImageData(terrainPixels(backdrop, state), 0, 0);
+      image = backdrop.createImageData(grid.width, grid.height);
+    }
+    if (!lastRaster || key.some((value, i) => value !== lastRaster[i])) {
+      paintTerrain(image, state);
+      backdrop.putImageData(image, 0, 0);
       lastRaster = key;
     }
     const { left, top, scale } = mapBounds(width, height, grid, target, zoom);
@@ -178,21 +224,18 @@ export function createMapRenderer(canvas) {
 
     const showPath = route && layer === 'connected';
     if (showPath) {
-      context.beginPath();
-      route.cells.forEach((cell, i) => {
-        const [x, y] = xy(cell);
-        if (i === 0) context.moveTo(x, y);
-        else context.lineTo(x, y);
-      });
-      context.lineJoin = 'round';
-      context.strokeStyle = '#0c1a22dd';
-      context.lineWidth = 4;
-      context.stroke();
-      context.setLineDash([5, 3]);
-      context.lineWidth = 1.65;
-      context.strokeStyle = '#f1f7ea';
-      context.stroke();
-      context.setLineDash([]);
+      const overlayKey = [route, grid, width, height, dpr, left, top, scale];
+      if (!lastOverlay || overlayKey.some((value, i) => value !== lastOverlay[i])) {
+        if (overlay.width !== canvas.width || overlay.height !== canvas.height) {
+          overlay.width = canvas.width;
+          overlay.height = canvas.height;
+        }
+        overlayContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+        overlayContext.clearRect(0, 0, overlay.width / dpr, overlay.height / dpr);
+        drawVisibleRoute(overlayContext, route.cells, xy, bounds);
+        lastOverlay = overlayKey;
+      }
+      context.drawImage(overlay, 0, 0, width, height);
     }
     for (const source of result.sources) {
       const [x, y] = xy(source);
@@ -230,32 +273,47 @@ export function createMapRenderer(canvas) {
   };
 }
 
-function drawAxes(view, limits, yTicks, xTicks, xLabel, yFormat) {
+function unitPosition(value, from, to) {
+  return from === to ? 0.5 : (value - from) / (to - from);
+}
+
+function drawAxes(view, limits, yTicks, xTicks) {
   const { context, width, height } = view;
-  const left = 46;
+  context.font = '10px ui-monospace, monospace';
+  const left = Math.max(46, ...yTicks.map(([, label]) => context.measureText(label).width + 12));
   const right = width - 12;
   const top = 12;
   const bottom = height - 28;
-  const x = (value) => left + (right - left) * (value - limits.x0) / (limits.x1 - limits.x0);
-  const y = (value) => bottom - (bottom - top) * (value - limits.y0) / (limits.y1 - limits.y0);
-  context.font = '10px ui-monospace, monospace';
+  const x = (value) => left + (right - left) * unitPosition(value, limits.x0, limits.x1);
+  const y = (value) => bottom - (bottom - top) * unitPosition(value, limits.y0, limits.y1);
   context.lineWidth = 1;
   context.textBaseline = 'middle';
   context.textAlign = 'right';
-  for (const value of yTicks) {
+  for (const [value, label] of yTicks) {
     context.strokeStyle = PLOT_COLORS.grid;
     context.beginPath();
     context.moveTo(left, y(value));
     context.lineTo(right, y(value));
     context.stroke();
     context.fillStyle = PLOT_COLORS.label;
-    context.fillText(yFormat(value), left - 7, y(value));
+    context.fillText(label, left - 7, y(value));
   }
-  for (const value of xTicks) {
-    context.textAlign = value === limits.x0 ? 'left' : value === limits.x1 ? 'right' : 'center';
-    context.fillText(xLabel(value), x(value), bottom + 14);
+  const [lastValue, lastLabel] = xTicks.at(-1);
+  const lastLabelLeft = x(lastValue) - context.measureText(lastLabel).width;
+  let previousRight = -Infinity;
+  for (const [index, [value, label]] of xTicks.entries()) {
+    const position = x(value);
+    const labelWidth = context.measureText(label).width;
+    const first = index === 0;
+    const last = index === xTicks.length - 1;
+    const labelLeft = first ? position : last ? position - labelWidth : position - labelWidth / 2;
+    const labelRight = labelLeft + labelWidth;
+    if (!first && !last && (labelLeft < previousRight + 8 || labelRight > lastLabelLeft - 8)) continue;
+    context.textAlign = first ? 'left' : last ? 'right' : 'center';
+    context.fillText(label, position, bottom + 14);
+    previousRight = labelRight;
   }
-  return { x, y, left, right, top, bottom };
+  return { x, y, top, bottom };
 }
 
 function plotSeries(context, values, x, y, color, width) {
@@ -271,7 +329,71 @@ function plotSeries(context, values, x, y, color, width) {
 }
 
 function evenlySpaced(min, max, count) {
-  return Array.from({ length: count }, (_, i) => min + (max - min) * i / (count - 1));
+  const span = max - min;
+  return [...new Set(Array.from({ length: count }, (_, i) => {
+    if (i === count - 1) return max;
+    return min + span * (i / (count - 1));
+  }))];
+}
+
+function compactNumber(value) {
+  const decimal = String(value);
+  const scientific = value.toExponential().replace('e+', 'e');
+  return scientific.length < decimal.length ? scientific : decimal;
+}
+
+function elevationTicks(min, max, count) {
+  const ticks = evenlySpaced(min, max, count);
+  const last = ticks.length - 1;
+  const magnitude = Math.max(Math.abs(min), Math.abs(max));
+  let gap = Infinity;
+  for (let i = 1; i < ticks.length; i++) gap = Math.min(gap, ticks[i] - ticks[i - 1]);
+  const firstPrecision = clamp(Math.floor(Math.log10(magnitude)) - Math.floor(Math.log10(gap)) + 1, 3, 17);
+
+  for (let digits = firstPrecision; digits <= 17; digits++) {
+    const rounded = ticks.map((value, i) => i === 0 || i === last ? value : Number(value.toPrecision(digits)));
+    if (rounded.every((value, i) => i === 0 || value > rounded[i - 1])) {
+      return ticks.map((value, i) => [value, compactNumber(rounded[i])]);
+    }
+  }
+  return ticks.map(value => [value, compactNumber(value)]);
+}
+
+const routeProfiles = new WeakMap();
+
+function sampleProfile(grid, route, columns) {
+  const { cells, bottleneck } = route;
+  const { elevations } = grid;
+  let min = Infinity;
+  let spillStep = 0;
+  const samples = [];
+  for (let column = 0; column < columns; column++) {
+    const start = Math.floor(column * cells.length / columns);
+    const end = Math.floor((column + 1) * cells.length / columns);
+    let low = start;
+    let high = start;
+    let lowValue = Infinity;
+    let highValue = -Infinity;
+    let spill = -1;
+    for (let step = start; step < end; step++) {
+      const cell = cells[step];
+      const z = elevations[cell];
+      if (z < lowValue) {
+        lowValue = z;
+        low = step;
+      }
+      if (z > highValue) {
+        highValue = z;
+        high = step;
+      }
+      if (cell === bottleneck) spill = spillStep = step;
+    }
+    min = Math.min(min, lowValue);
+    const steps = new Set([start, low, high, end - 1]);
+    if (spill >= 0) steps.add(spill);
+    for (const step of [...steps].sort((a, b) => a - b)) samples.push([step, elevations[cells[step]]]);
+  }
+  return { grid, route, columns, samples, min, spillStep };
 }
 
 export function drawRoute(canvas, state) {
@@ -285,27 +407,24 @@ export function drawRoute(canvas, state) {
     context.fillText('No route to this cell', width / 2, height / 2);
     return;
   }
-  const values = route.cells.map((cell, step) => [step, grid.elevations[cell]]);
-  let min = level;
-  let max = level;
-  for (const [, elevation] of values) {
-    min = Math.min(min, elevation);
-    max = Math.max(max, elevation);
+  const columns = Math.max(1, Math.min(route.cells.length, Math.floor(width)));
+  let profile = routeProfiles.get(canvas);
+  if (!profile || profile.grid !== grid || profile.route !== route || profile.columns !== columns) {
+    profile = sampleProfile(grid, route, columns);
+    routeProfiles.set(canvas, profile);
   }
-  const padding = (max - min) * 0.05 || 0.5;
-  const last = values.length - 1;
-  const limits = { x0: 0, x1: last || 1, y0: min - padding, y1: max + padding };
+  const min = Math.min(level, profile.min);
+  const max = Math.max(level, route.level);
+  const last = route.cells.length - 1;
+  const limits = { x0: 0, x1: last || 1, y0: min, y1: max };
   const ticks = last === 0 ? [0] : last === 1 ? [0, 1] : [0, Math.round(last / 2), last];
-  const elevationTicks = min === max ? [min] : evenlySpaced(min, max, 4);
-  const { x, y } = drawAxes(view, limits, elevationTicks, ticks,
-    (step) => step === 0 ? 'Source' : step === last ? 'Selected cell' : String(step),
-    (z) => axisNumber.format(z));
+  const stepTicks = ticks.map(step => [step, step === 0 ? 'Source' : step === last ? 'Selected cell' : String(step)]);
+  const { x, y } = drawAxes(view, limits, elevationTicks(min, max, 4), stepTicks);
   context.setLineDash([4, 3]);
   plotSeries(context, [[0, level], [limits.x1, level]], x, y, PLOT_COLORS.teal, 1.4);
   context.setLineDash([]);
-  plotSeries(context, values, x, y, PLOT_COLORS.light, 1.65);
-  const peak = route.cells.indexOf(route.bottleneck);
-  circle(context, x(peak), y(route.level), 4, PLOT_COLORS.amber, '#16242a');
+  plotSeries(context, profile.samples, x, y, PLOT_COLORS.light, 1.65);
+  circle(context, x(profile.spillStep), y(route.level), 4, PLOT_COLORS.amber, '#16242a');
 }
 
 function lowerOrEqual(sorted, value) {
@@ -325,9 +444,8 @@ export function drawCoverage(canvas, state) {
   const { elevationOrder, arrivalOrder, level, levelBounds } = state;
   const [min, max] = levelBounds;
   const limits = { x0: min, x1: max, y0: 0, y1: 1 };
-  const { x, y, top, bottom } = drawAxes(view, limits, [0, 0.25, 0.5, 0.75, 1],
-    evenlySpaced(min, max, width < 340 ? 3 : 5), (z) => axisNumber.format(z),
-    (fraction) => `${fraction * 100}%`);
+  const percentages = [0, 0.25, 0.5, 0.75, 1].map(fraction => [fraction, `${fraction * 100}%`]);
+  const { x, y, top, bottom } = drawAxes(view, limits, percentages, elevationTicks(min, max, width < 340 ? 3 : 5));
   const count = elevationOrder.length;
   const fractions = (z) => [
     lowerOrEqual(elevationOrder, z) / count,
@@ -346,7 +464,10 @@ export function drawCoverage(canvas, state) {
     if (index === 0) context.moveTo(x(value), y(share));
     else context.lineTo(x(value), y(share));
   }
-  for (const [value, share] of linked.toReversed()) context.lineTo(x(value), y(share));
+  for (let i = linked.length - 1; i >= 0; i--) {
+    const [value, share] = linked[i];
+    context.lineTo(x(value), y(share));
+  }
   context.closePath();
   context.fillStyle = '#f3be7930';
   context.fill();
