@@ -31,7 +31,7 @@ npm start
 
 Open the loopback address printed in the terminal. The preview tries port 4173 and chooses an available port if it is occupied. Use `npm start -- --port 0` to request an available port directly.
 
-Twin Basin loads by default. Change the water level, switch to **Elevation only** to compare the naïve threshold, or choose **Sherman Island** to explore real terrain. Click the map or enter a column and row to inspect a cell. Zoom follows the selected cell. To move or add water sources, use **Edit sources** and select cells on the map. On the keyboard, focus the map and use the arrow keys and Enter.
+Twin Basin loads by default. Change the water level, switch to **Elevation only** to compare the naïve threshold, or choose **Sherman Island** to explore real terrain. Click the map or enter a column and row to inspect a cell. Zoom follows the selected cell. Use **Edit sources** to add or remove sources and **Active sources** to inspect their coordinates. On the keyboard, focus the map and use the arrow keys and Enter.
 
 For the offline install check and automated tests, run these commands in the same checkout.
 
@@ -57,7 +57,11 @@ This runs the same engine and presets as the browser. It writes `.artifacts/summ
 
 Twin Basin is an original synthetic raster. Sherman Island is a public-domain U.S. Geological Survey 3D Elevation Program crop in the Sacramento–San Joaquin Delta. The input elevation at the selected Sherman Island target is -3.268 m. All counts and thresholds above are computed from the bundled grids. [Data provenance and regeneration](data/README.md)
 
-At **2.000 m** on Sherman Island, the neighbor rule changes whether the selected cell connects. The same water level connects **9,562** cells with four neighbors and **23,415** with eight. With four neighbors, another **13,853** low cells remain isolated. [Four-neighbor capture](docs/sherman-four.png) · [Eight-neighbor capture](docs/sherman-eight.png)
+At **2.000 m** on Sherman Island, the neighbor rule changes whether the selected cell connects. The same water level connects **9,562** cells with four neighbors and **23,415** with eight. With four neighbors, another **13,853** low cells remain isolated.
+
+| Four neighbors at 2.000 m | Eight neighbors at 2.000 m |
+| --- | --- |
+| [![Four-neighbor Sherman Island workbench, with an isolated target and the complete route profile](docs/sherman-four.png)](docs/sherman-four.png) | [![Eight-neighbor Sherman Island workbench, with a connected target and the complete route profile](docs/sherman-eight.png)](docs/sherman-eight.png) |
 
 ## Use your own grid
 
@@ -71,7 +75,7 @@ NA,5,2
 
 The browser selects the first lowest valid cell as the initial source. Set additional sources with **Edit sources**. Coordinates are zero-based `(column, row)` from the top left. The inspector displays connection and elevation values with enough digits to recover the stored number, including scientific notation for very small values. The app keeps imports and per-terrain source, cell, water-level, and zoom settings in the current browser page. It uses the grid's own elevation units.
 
-For a GeoTIFF, convert an elevation band to a headerless matrix and request the optional `.grid.json` sidecar. Import the CSV, open **GIS metadata**, and attach the JSON. The workbench checks the dimensions and verifies the input CSV checksum when one is provided. Export the results CSV and GIS JSON together for a spatial join by zero-based column and row. The JSON records the current target, sources, water level, and adjacency. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
+For an affine GeoTIFF, convert an elevation band to a headerless matrix and request the optional `.grid.json` sidecar. Import the CSV, open **GIS metadata**, and attach the JSON. The status distinguishes a verified input checksum from dimensions-only validation. If the sidecar has a saved target, sources, water level, and adjacency, use **Restore scenario** to apply them. Export the results CSV and GIS JSON together for a spatial join by zero-based column and row. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
 
 **Export CSV** writes a headed results table, with one row per cell and its elevation, connection level, current class, source flag, predecessor coordinates, water level, and neighbor rule. Import reads the headerless elevation matrix. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
 
@@ -100,7 +104,7 @@ A cell's connection level is the minimum, over all routes from any source to tha
 
 At the connection level itself, a connected cell can have zero modeled water depth. Four neighbors use shared edges. Eight neighbors also permit diagonals, including between two missing orthogonal neighbors. Missing cells block traversal through themselves. The chart samples the cumulative coverage curves for display. The inspector, map, and export compare directly against the supplied raster and water level.
 
-`npm test` exhaustively checks 4,095 small rasters against fixed-level breadth-first reachability under both adjacency rules. The Sherman Island regression compares 12 full-grid connectivity masks and both target thresholds with an independently generated SciPy result. [Reference fixture and generation instructions](data/README.md) · [SciPy labeling reference](https://docs.scipy.org/doc/scipy-1.13.1/reference/generated/scipy.ndimage.label.html)
+`npm test` exhaustively checks 4,095 small rasters against fixed-level breadth-first reachability under both adjacency rules. The Sherman Island regression compares 14 full-grid connectivity masks, including both at 2.000 m, and both target thresholds with independently generated SciPy results. [Reference fixture and generation instructions](data/README.md) · [SciPy labeling reference](https://docs.scipy.org/doc/scipy-1.13.1/reference/generated/scipy.ndimage.label.html)
 
 | Related tool | Its scope | Silltrace's scope |
 | --- | --- | --- |

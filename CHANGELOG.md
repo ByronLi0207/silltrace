@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### R3 review fixes
+
+- Distinguish checksum-verified GIS metadata from dimensions-only attachments, and restore saved scenarios through an explicit action.
+- Reject sidecar generation for GCP and RPC rasters and protect the pinned TIFF, CSV, and metadata from refresh destinations. Roll back interrupted refresh writes.
+- Verify both Sherman Island masks at 2.000 m with the independent SciPy reference. Recapture the workbench comparison at a fixed viewport.
+- Keep long endpoint labels readable on narrow charts and expose active source coordinates and selected-cell source status.
+- Probe browser profiles before page tests, isolate Firefox application data on macOS, and add macOS Firefox to CI.
+
 ### R2 review fixes
 
 - Add a standalone HTML workbench, with a reproducibility check in CI and both terrain examples available offline.
