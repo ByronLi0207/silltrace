@@ -181,6 +181,36 @@ function drawVisibleRoute(context, cells, xy, bounds) {
   context.setLineDash([]);
 }
 
+function drawSourceMarker(context, x, y, radius) {
+  circle(context, x, y, radius, '#112e35', '#c3f8e9');
+  circle(context, x, y, radius * (2.5 / 6), '#6ce1cc');
+}
+
+function drawDenseSources(context, sorted, grid, left, top, scale, bounds) {
+  const radius = Math.min(6, scale * 0.34);
+  const margin = radius + 1;
+  const firstColumn = Math.max(0, Math.ceil((bounds.left - margin - left) / scale - 0.5));
+  const lastColumn = Math.min(grid.width - 1, Math.floor((bounds.right + margin - left) / scale - 0.5));
+  const firstRow = Math.max(0, Math.ceil((bounds.top - margin - top) / scale - 0.5));
+  const lastRow = Math.min(grid.height - 1, Math.floor((bounds.bottom + margin - top) / scale - 0.5));
+  const compact = radius < 2.5;
+  if (compact) context.fillStyle = '#6ce1cca0';
+  for (let row = firstRow; row <= lastRow; row++) {
+    const start = row * grid.width;
+    const first = lowerOrEqual(sorted, start + firstColumn - 1);
+    const last = lowerOrEqual(sorted, start + lastColumn);
+    const y = top + (row + 0.5) * scale;
+    for (let i = first; i < last; i++) {
+      const x = left + (sorted[i] - start + 0.5) * scale;
+      if (compact) {
+        context.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
+      } else {
+        drawSourceMarker(context, x, y, radius);
+      }
+    }
+  }
+}
+
 export function createMapRenderer(canvas) {
   const raster = document.createElement('canvas');
   const backdrop = raster.getContext('2d');
@@ -188,6 +218,10 @@ export function createMapRenderer(canvas) {
   const overlayContext = overlay.getContext('2d');
   let lastRaster;
   let lastOverlay;
+  let sourceOverlay;
+  let sortedSources;
+  let lastSources;
+  let lastSourceView;
   let image;
   return (state) => {
     const { context, width, height, dpr } = contextFor(canvas);
@@ -237,17 +271,41 @@ export function createMapRenderer(canvas) {
       }
       context.drawImage(overlay, 0, 0, width, height);
     }
-    for (const source of result.sources) {
-      const [x, y] = xy(source);
-      circle(context, x, y, 6, '#112e35', '#c3f8e9');
-      circle(context, x, y, 2.5, '#6ce1cc');
+    const { sources } = result;
+    if (sources.length > 128) {
+      sourceOverlay ??= document.createElement('canvas');
+      const sourceView = [sources, grid, width, height, dpr, left, top, scale];
+      if (!lastSourceView || sourceView.some((value, i) => value !== lastSourceView[i])) {
+        if (sources !== lastSources) {
+          sortedSources = Uint32Array.from(sources).sort();
+          lastSources = sources;
+        }
+        if (sourceOverlay.width !== canvas.width || sourceOverlay.height !== canvas.height) {
+          sourceOverlay.width = canvas.width;
+          sourceOverlay.height = canvas.height;
+        }
+        const sourceContext = sourceOverlay.getContext('2d');
+        sourceContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+        sourceContext.clearRect(0, 0, width, height);
+        drawDenseSources(sourceContext, sortedSources, grid, left, top, scale, bounds);
+        lastSourceView = sourceView;
+      }
+      context.drawImage(sourceOverlay, 0, 0, width, height);
+    } else {
+      sourceOverlay = null;
+      sortedSources = lastSources = lastSourceView = undefined;
+      for (const source of sources) {
+        const [x, y] = xy(source);
+        if (x < bounds.left - 7 || x > bounds.right + 7 || y < bounds.top - 7 || y > bounds.bottom + 7) continue;
+        drawSourceMarker(context, x, y, 6);
+      }
     }
     const [targetX, targetY] = xy(target);
     circle(context, targetX, targetY, 6, '#12212a', '#eff9e9');
     circle(context, targetX, targetY, 2, '#eff9e9');
 
     const separateSpill = showPath && route.bottleneck !== target
-      && !result.sources.includes(route.bottleneck);
+      && !(state.sourceIndices?.has(route.bottleneck) ?? sources.includes(route.bottleneck));
     if (separateSpill) {
       const [x, y] = xy(route.bottleneck);
       context.save();
@@ -261,8 +319,8 @@ export function createMapRenderer(canvas) {
       context.restore();
     }
     if (width > 520 && scale * grid.height > 130) {
-      if (result.sources.length === 1 && target !== result.sources[0]) {
-        mapLabel(context, 'SOURCE', xy(result.sources[0]), bounds, '#b8f9e9', 11);
+      if (sources.length === 1 && target !== sources[0]) {
+        mapLabel(context, 'SOURCE', xy(sources[0]), bounds, '#b8f9e9', 11);
       }
       if (separateSpill) {
         mapLabel(context, 'SPILL POINT', xy(route.bottleneck), bounds, '#f7cd8a', -29);
@@ -446,6 +504,12 @@ function lowerOrEqual(sorted, value) {
   return low;
 }
 
+export function coverageCounts(elevationOrder, arrivalOrder, level) {
+  const connected = lowerOrEqual(arrivalOrder, level);
+  const low = lowerOrEqual(elevationOrder, level);
+  return { connected, isolated: low - connected, above: elevationOrder.length - low };
+}
+
 export function drawCoverage(canvas, state, includeSummary = false) {
   const view = contextFor(canvas);
   const { context, width } = view;
@@ -495,9 +559,8 @@ export function drawCoverage(canvas, state, includeSummary = false) {
   if (includeSummary) {
     const levels = [...new Set([min, min + (max - min) * 0.5, level, max])].sort((a, b) => a - b);
     return levels.map((z) => {
-      const connectedCount = lowerOrEqual(arrivalOrder, z);
-      const isolatedCount = lowerOrEqual(elevationOrder, z) - connectedCount;
-      return [z, connectedCount, isolatedCount];
+      const { connected, isolated } = coverageCounts(elevationOrder, arrivalOrder, z);
+      return [z, connected, isolated];
     });
   }
 }

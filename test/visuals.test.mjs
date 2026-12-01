@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGrid, solve, trace } from '../src/core.mjs';
-import { createMapRenderer, drawCoverage, drawRoute } from '../ui/visuals.mjs';
+import { createGrid, solve, summarize, trace } from '../src/core.mjs';
+import { coverageCounts, createMapRenderer, drawCoverage, drawRoute } from '../ui/visuals.mjs';
 
 function canvasFixture(width = 320, height = 180) {
   const context = {
@@ -190,4 +190,33 @@ test('level-only redraw reuses long route geometry and keeps exact profile spill
   drawRoute(profile, { ...state, level: 2 });
   assert.equal(visits, 0);
   assert.equal(routeStrokes().length, 1);
+});
+
+test('a zoomed dense source overlay draws only nearby sources and survives a level change', (t) => {
+  const created = canvasEnvironment(t);
+  const map = canvasFixture(320, 320);
+  const grid = createGrid(100, 100, new Float64Array(10_000));
+  const sources = Array.from({ length: 5_000 }, (_, index) => index * 2);
+  const result = solve(grid, sources);
+  const state = { grid, result, route: trace(result, 0), target: 0, level: 0, zoom: 16, layer: 'connected' };
+  const render = createMapRenderer(map);
+  const markers = () => [map, ...created].flatMap(({ context }) => context.circles);
+  render(state);
+  const count = markers().length;
+  assert.ok(count > 2, 'visible sources have markers');
+  assert.ok(count < 100, 'offscreen sources do not generate markers');
+  render({ ...state, level: 1 });
+  assert.equal(markers().length, count + 2, 'only the selected cell marker is redrawn');
+});
+
+test('sorted coverage counts agree with per-cell classes at equality and across NoData', () => {
+  const grid = createGrid(4, 2, [0, 5, NaN, 1, 1, 3, NaN, 1]);
+  const result = solve(grid, [0]);
+  const elevations = grid.elevations.filter(Number.isFinite).sort();
+  const arrivals = result.levels.filter(Number.isFinite).sort();
+  for (const level of [-1, 0, 1, 2, 3, 4, 5, 6]) {
+    const { missing, ...expected } = summarize(result, level);
+    assert.equal(missing, 2);
+    assert.deepEqual(coverageCounts(elevations, arrivals, level), expected);
+  }
 });

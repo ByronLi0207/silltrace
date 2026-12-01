@@ -28,7 +28,7 @@ function writeEntryFields(view, offset, { name, contents, checksum }) {
   view.setUint16(offset + 22, name.length, true);
 }
 
-// Store the two standard ZIP members without compression or extra fields.
+// Store ZIP members without compression or extra fields.
 function storeFiles(files) {
   const entries = [];
   let localSize = 0;
@@ -69,17 +69,23 @@ function storeFiles(files) {
   return bytes;
 }
 
-/** Package the results and GIS metadata captured for one scenario. */
-export async function scenarioZip(result, level, metadata, id) {
+/** Package one scenario with its results, GIS metadata, and optional original elevation CSV bytes. */
+export async function scenarioZip(result, level, metadata, id, inputCsv) {
   if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(id)) {
     throw new TypeError('The scenario ID must be 1 to 64 filename-safe characters.');
   }
+  if (inputCsv !== undefined && !(inputCsv instanceof Uint8Array)) {
+    throw new TypeError('The original elevation CSV must be supplied as bytes.');
+  }
   const stem = `silltrace-${id}`;
   const resultsFile = `${stem}.csv`;
+  const inputFile = inputCsv && `${stem}.elevation.csv`;
   const csv = encoder.encode(connectionCsv(result, level));
   const resultsSha256 = globalThis.crypto?.subtle ? await sha256Hex(csv) : undefined;
-  const sidecar = { ...metadata, scenarioId: id, resultsFile, resultsSha256 };
+  const sidecar = { ...metadata, scenarioId: id, resultsFile, resultsSha256, inputFile };
   let json = encoder.encode(JSON.stringify(sidecar, null, 2) + '\n');
   if (json.length > MAX_METADATA_BYTES) json = encoder.encode(JSON.stringify(sidecar) + '\n');
-  return storeFiles([[resultsFile, csv], [`${stem}.grid.json`, json]]);
+  const files = [[resultsFile, csv], [`${stem}.grid.json`, json]];
+  if (inputFile) files.push([inputFile, inputCsv]);
+  return storeFiles(files);
 }

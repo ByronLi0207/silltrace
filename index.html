@@ -92,6 +92,11 @@
         <details class="map-help source-tools">
           <summary id="active-source-summary">Active sources</summary>
           <p id="active-source-coordinates"></p>
+          <div id="source-page-controls" class="source-page-controls" hidden>
+            <button id="source-previous" class="button secondary" type="button">Previous sources</button>
+            <span id="source-page-status" role="status" aria-atomic="true"></span>
+            <button id="source-next" class="button secondary" type="button">Next sources</button>
+          </div>
         </details>
       </section>
 
@@ -139,6 +144,10 @@
               <button id="export-scenario-button" class="button text" type="button">Export scenario ZIP <span aria-hidden="true">↓</span></button>
               <input id="metadata-input" type="file" accept=".json,application/json" hidden>
             </div>
+            <label id="include-original-csv-option" hidden>
+              <input id="include-original-csv" type="checkbox">
+              Include original elevation CSV
+            </label>
           </details>
         </aside>
         <section class="panel chart-panel" aria-labelledby="profile-title">

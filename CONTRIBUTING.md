@@ -32,7 +32,7 @@ npm --prefix tools/browser test
 
 Set `SILLTRACE_CHROME_EXECUTABLE` to the browser executable if Chrome is installed in a custom location.
 
-The smoke suite exercises import, adjacency, and export on a 500 by 500 raster. On Chrome, enable the benchmark to compare worker and main-thread runs and print elapsed times and long tasks. The benchmark also checks that both paths export identical bytes.
+The smoke suite exercises import, adjacency, water-level dragging, cell selection, and export on a 500 by 500 raster. It also restores a scenario with 125,000 sources and checks the source pages and zoom. On Chrome, enable the benchmark to compare worker and main-thread runs and print elapsed times and long tasks. The benchmark also checks that both paths export identical results CSV bytes.
 
 ```sh
 SILLTRACE_BENCHMARK=1 npm --prefix tools/browser test

@@ -15,7 +15,7 @@ function crc32(bytes) {
   return (crc ^ -1) >>> 0;
 }
 
-function readStoredZip(bytes) {
+function readStoredZip(bytes, memberCount = 2) {
   assert.ok(bytes instanceof Uint8Array);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u16 = (offset) => view.getUint16(offset, true);
@@ -23,8 +23,8 @@ function readStoredZip(bytes) {
   const decoder = new TextDecoder();
   const end = bytes.length - 22;
   assert.equal(u32(end), 0x06054b50);
-  assert.equal(u16(end + 8), 2);
-  assert.equal(u16(end + 10), 2);
+  assert.equal(u16(end + 8), memberCount);
+  assert.equal(u16(end + 10), memberCount);
   const directory = u32(end + 16);
   assert.equal(directory + u32(end + 12), end);
 
@@ -54,7 +54,7 @@ function readStoredZip(bytes) {
   return entries;
 }
 
-const input = '0,NA,1\n';
+const input = '\uFEFF0,NA,1\r\n';
 const grid = parseGrid(input);
 const result = solve(grid, [0], 4);
 const inputSha256 = createHash('sha256').update(input).digest('hex');
@@ -63,7 +63,7 @@ const metadata = buildRasterMetadata(grid, {
   csvSha256: inputSha256,
   crs: { code: 'EPSG:26910' },
   transform: [500000, 10, 0, 4200000, 0, -10],
-  verticalDatum: 'élévation',
+  verticalDatum: 'Height reference',
 }, inputSha256, 'm', selection);
 
 test('scenario ZIP packages a headed CSV and GIS metadata with matching identifiers and digests', async () => {
@@ -91,6 +91,19 @@ test('scenario ZIP retains its input checksum when Web Crypto is unavailable', a
   assert.equal(exported.csvSha256, inputSha256);
   assert.equal(exported.resultsFile, 'silltrace-offline.csv');
   assert.ok(!('resultsSha256' in exported));
+});
+
+test('scenario ZIP can retain the original BOM and line endings for reimport', async () => {
+  const bytes = new TextEncoder().encode(input);
+  const output = await scenarioZip(result, 1, metadata, 'original', bytes);
+  const entries = readStoredZip(output, 3);
+  const originalFile = 'silltrace-original.elevation.csv';
+  const original = entries.get(originalFile);
+  assert.deepEqual(original, bytes);
+  assert.deepEqual(parseGrid(new TextDecoder().decode(original)), grid);
+  const json = new TextDecoder().decode(entries.get('silltrace-original.grid.json'));
+  assert.equal(JSON.parse(json).inputFile, originalFile);
+  assert.deepEqual(parseRasterMetadata(json, grid, createHash('sha256').update(original).digest('hex')), metadata);
 });
 
 test('scenario ZIP uses a reattachable sidecar for a large selection', async () => {

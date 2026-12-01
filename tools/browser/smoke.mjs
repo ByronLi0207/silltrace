@@ -331,7 +331,7 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
     });
 
     await scenario('a GIS sidecar round-trips its spatial reference and selected scenario', async (page) => {
-      const csv = '0,3,0\n1,4,2\n';
+      const csv = Buffer.from('\uFEFF0,3,0\r\n1,4,2\r\n');
       await importCsv(page, 'georeferenced.csv', csv);
       await page.locator('#metadata-tools summary').click();
       const metadata = {
@@ -366,6 +366,14 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       assert.equal(await page.getByRole('radio', { name: '8 neighbors', exact: true }).isChecked(), true);
       assert.deepEqual(await exportMetadata(), metadata);
 
+      const includeOriginal = page.getByRole('checkbox', { name: 'Include original elevation CSV' });
+      assert.equal(await includeOriginal.isChecked(), false);
+      const defaultExport = page.waitForEvent('download');
+      await page.locator('#export-scenario-button').click();
+      const defaultZip = storedZipMembers(await readFile(await (await defaultExport).path()));
+      assert.equal(defaultZip.size, 2);
+      await includeOriginal.check();
+
       const exporting = page.waitForEvent('download');
       await page.evaluate(() => {
         document.querySelector('#export-scenario-button').click();
@@ -379,12 +387,14 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       const [, filename, scenarioId] = stem;
       const members = storedZipMembers(await readFile(await archive.path()));
       const resultsFile = filename + '.csv';
+      const inputFile = filename + '.elevation.csv';
       const metadataFile = filename + '.grid.json';
-      assert.deepEqual([...members.keys()].sort(), [resultsFile, metadataFile]);
+      assert.deepEqual([...members.keys()].sort(), [resultsFile, inputFile, metadataFile]);
       const results = members.get(resultsFile);
+      assert.deepEqual(members.get(inputFile), csv);
       const archivedMetadata = JSON.parse(members.get(metadataFile).toString('utf8'));
       assert.deepEqual(archivedMetadata, {
-        ...metadata, scenarioId, resultsFile,
+        ...metadata, scenarioId, resultsFile, inputFile,
         resultsSha256: createHash('sha256').update(results).digest('hex'),
       });
       const [header, ...rows] = results.toString('utf8').trimEnd().split('\n');
@@ -393,10 +403,18 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       assert.ok(rows.every((row) => row.endsWith(',3,8')));
       assert.equal(await page.locator('#level-number').inputValue(), '4');
 
+      await page.reload();
+      await expectText(page, '#threshold-value', '6.719 m');
+      await importCsv(page, inputFile, members.get(inputFile));
+      await page.locator('#metadata-tools summary').click();
+      assert.equal(await includeOriginal.isChecked(), false);
       await attach(archivedMetadata);
       await expectText(page, '#notice', 'GIS metadata attached');
+      await expectText(page, '#metadata-status', 'CSV checksum verified');
       await page.locator('#restore-scenario-button').click();
       assert.equal(await page.locator('#level-number').inputValue(), '3');
+      await expectText(page, '#cell-coordinates', '(2, 0)');
+      assert.equal(await page.getByRole('radio', { name: '8 neighbors', exact: true }).isChecked(), true);
       await attach({ ...metadata, csvSha256: 'a'.repeat(64) });
       await expectText(page, '#notice', 'checksum does not match');
       await expectText(page, '#metadata-status', 'CSV checksum verified');
@@ -547,12 +565,16 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await expectText(page, '#threshold-value', '2.254 m');
       await expectText(page, '#metadata-status', 'EPSG:3857');
       await page.locator('#metadata-tools summary').click();
+      await page.getByRole('checkbox', { name: 'Include original elevation CSV' }).check();
       const exporting = page.waitForEvent('download');
       await page.locator('#export-scenario-button').click();
       const archive = await exporting;
       assert.match(archive.suggestedFilename(), /^silltrace-[a-f0-9]{24}\.zip$/);
       const members = storedZipMembers(await readFile(await archive.path()));
-      assert.equal(members.size, 2);
+      const stem = archive.suggestedFilename().slice(0, -4);
+      assert.equal(members.size, 3);
+      const metadata = JSON.parse(members.get(stem + '.grid.json').toString('utf8'));
+      assert.deepEqual(members.get(metadata.inputFile), await readFile(join(root, 'data/sherman-island.csv')));
     }, pathToFileURL(join(root, 'docs', 'silltrace.html')).href);
 
     const denseGrid = Array.from({ length: 500 }, (_, row) => (
@@ -586,6 +608,77 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       assert.equal(await page.locator('#export-button').isEnabled(), true);
     });
 
+    for (const phase of ['parse', 'solve']) {
+      await scenario(`switching presets during custom raster ${phase} preserves the previous import`, async (page) => {
+        await importCsv(page, 'previous.csv', '0,1\n2,3\n');
+        await expectText(page, '#grid-size', '2 × 2 cells');
+        const level = page.locator('#level-number');
+        await level.fill('2');
+        await level.press('Tab');
+        await page.evaluate((phase) => {
+          const send = Worker.prototype.postMessage;
+          Worker.prototype.postMessage = function (message, ...args) {
+            if (message.operation !== phase || window.releaseCustomImport) {
+              return send.call(this, message, ...args);
+            }
+            const onResult = (event) => {
+              if (event.data.id !== message.id) return;
+              this.removeEventListener('message', onResult);
+              window.customImportReply = true;
+            };
+            this.addEventListener('message', onResult);
+            window.releaseCustomImport = () => send.call(this, message, ...args);
+          };
+        }, phase);
+        await page.locator('#file-input').setInputFiles({
+          name: 'replacement.csv', mimeType: 'text/csv', buffer: Buffer.from(denseGrid),
+        });
+        await page.waitForFunction(() => typeof window.releaseCustomImport === 'function');
+        assert.equal(await page.locator('#grid-size').textContent(), '2 × 2 cells');
+        const presets = page.locator('#terrain-select');
+        await presets.selectOption('basin');
+        await expectText(page, '#threshold-value', '6.719 m');
+        await page.evaluate(() => window.releaseCustomImport());
+        await page.waitForFunction(() => window.customImportReply === true);
+        assert.equal(await presets.inputValue(), 'basin');
+        await presets.selectOption('custom');
+        await page.locator('#analysis-status').waitFor({ state: 'hidden' });
+        assert.equal(await page.locator('#grid-size').textContent(), '2 × 2 cells');
+        assert.equal(await level.inputValue(), '2');
+        await expectText(page, '#threshold-value', '3 units');
+      });
+    }
+
+    await scenario('a superseded import skips local parsing when its worker fails', async (page) => {
+      await page.evaluate((expectedLength) => {
+        const encode = TextEncoder.prototype.encode;
+        TextEncoder.prototype.encode = function (input) {
+          if (typeof input === 'string' && input.length === expectedLength) window.staleFallbackRan = true;
+          return encode.call(this, input);
+        };
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.operation !== 'parse') return send.call(this, message, ...args);
+          window.failHeldParse = () => this.dispatchEvent(new ErrorEvent('error', {
+            message: 'Fixture worker failure', cancelable: true,
+          }));
+        };
+      }, denseGrid.length);
+      await page.locator('#file-input').setInputFiles({
+        name: 'superseded.csv', mimeType: 'text/csv', buffer: Buffer.from(denseGrid),
+      });
+      await page.waitForFunction(() => typeof window.failHeldParse === 'function');
+      await page.locator('#terrain-select').selectOption('sherman');
+      await expectText(page, '#grid-size', '200 × 120 cells');
+      const fellBack = await page.evaluate(async () => {
+        window.failHeldParse();
+        await new Promise((done) => requestAnimationFrame(done));
+        return window.staleFallbackRan === true;
+      });
+      assert.equal(fellBack, false);
+      assert.equal(await page.locator('#custom-option').isDisabled(), true);
+    });
+
     let workerCsvHash;
     async function exerciseMaximumGrid(page, expectedWorker) {
       const workers = [];
@@ -612,6 +705,25 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await measure('change adjacency', async () => {
         await page.locator('label:has(input[name="neighbors"][value="8"])').click();
         await page.locator('input[name="neighbors"][value="8"]:checked').waitFor({ state: 'attached' });
+      });
+      const level = page.locator('#level-number');
+      const initialLevel = await level.inputValue();
+      await measure('drag level slider', async () => {
+        const slider = page.locator('#level-slider');
+        await slider.scrollIntoViewIfNeeded();
+        const bounds = await slider.boundingBox();
+        const y = bounds.y + bounds.height / 2;
+        await page.mouse.move(bounds.x + bounds.width * 0.35, y);
+        await page.mouse.down();
+        await page.mouse.move(bounds.x + bounds.width * 0.75, y, { steps: 8 });
+        await page.mouse.up();
+        assert.ok(Number(await level.inputValue()) > Number(initialLevel));
+      });
+      await level.fill(initialLevel);
+      await level.press('Tab');
+      await measure('select a cell', async () => {
+        await page.locator('#terrain-map').press('ArrowRight');
+        await expectText(page, '#cell-coordinates', '(251, 250)');
       });
       const download = await measure('export CSV', async () => {
         const downloading = page.waitForEvent('download');
@@ -640,6 +752,39 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       assert.equal(metadata.height, 500);
       assert.equal(metadata.selection.neighbors, 8);
       assert.equal(createHash('sha256').update(members.get(metadata.resultsFile)).digest('hex'), hash);
+
+      await measure('restore and browse 125,000 sources', async () => {
+        const sources = Array.from({ length: 125_000 }, (_, index) => [
+          (index * 2) % 500, Math.floor(index * 2 / 500),
+        ]);
+        await page.locator('#metadata-input').setInputFiles({
+          name: 'dense-sources.grid.json', mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify({
+            schema: 'silltrace-grid-v1', width: 500, height: 500,
+            selection: { target: [250, 250], sources, waterLevel: 450, neighbors: 8 },
+          })),
+        });
+        await expectText(page, '#notice', 'GIS metadata attached');
+        await page.locator('#restore-scenario-button').click();
+        await expectText(page, '#active-source-summary', '125,000');
+        await expectText(page, '#selection-status', 'This cell is an active source');
+        await page.locator('#active-source-summary').click();
+        const previous = page.locator('#source-previous');
+        const next = page.locator('#source-next');
+        const coordinates = page.locator('#active-source-coordinates');
+        await expectText(page, '#source-page-status', '1–30 of 125,000');
+        assert.equal(await previous.isDisabled(), true);
+        assert.match(await coordinates.textContent(), /\(0, 0\), \(2, 0\)/);
+        await next.click();
+        await expectText(page, '#source-page-status', '31–60 of 125,000');
+        assert.match(await coordinates.textContent(), /\(60, 0\), \(62, 0\)/);
+        assert.doesNotMatch(await coordinates.textContent(), /\(0, 0\)/);
+        await previous.click();
+        await expectText(page, '#source-page-status', '1–30 of 125,000');
+        await page.locator('#zoom-in').click();
+        await page.locator('#zoom-in').click();
+        await expectText(page, '#zoom-level', '4×');
+      });
 
       await page.evaluate(() => {
         const send = Worker.prototype.postMessage;

@@ -58,8 +58,10 @@ test('the terrain worker parses, solves and exports with the same values as dire
   assert.equal(new TextDecoder().decode(routeBytes), routeCsv(expected, route));
 
   const metadata = { width: grid.width, height: grid.height };
-  const scenarioBytes = await client.scenarioZip(result, 8, metadata, 'worker-archive');
-  assert.deepEqual(scenarioBytes, await scenarioZip(expectedResult, 8, metadata, 'worker-archive'));
+  const inputBytes = new TextEncoder().encode(input);
+  const scenarioBytes = await client.scenarioZip(result, 8, metadata, 'worker-archive', inputBytes);
+  assert.deepEqual(scenarioBytes, await scenarioZip(expectedResult, 8, metadata, 'worker-archive', inputBytes));
+  assert.equal(new TextDecoder().decode(inputBytes), input);
 
   assert.deepEqual(grid.elevations, expected.elevations);
   assert.deepEqual(result.levels, expectedResult.levels);

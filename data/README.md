@@ -68,7 +68,7 @@ With Python 3.10 or later and `uv`, use the optional Rasterio-based converter fr
 UV_CACHE_DIR=.cache/uv uv run --script scripts/geotiff_to_csv.py --band 1 terrain.tif terrain.csv
 ```
 
-The converter preserves row and column order. It writes the selected band's invalid pixels as `NA` using Rasterio's NoData mask and applies the band's scale and offset to valid samples. Nonfinite samples also become `NA`. The default preserves values to binary64 precision. Use `--decimals 3` to reproduce the rounding in the Sherman Island example. If the raster exceeds 1,000 pixels per axis or 250,000 cells, crop it first. [Rasterio data masks](https://rasterio.readthedocs.io/en/stable/topics/masks.html) · [GDAL cropping with `-srcwin`](https://gdal.org/en/stable/programs/gdal_translate.html)
+The converter preserves row and column order. It writes samples marked by Rasterio's NoData mask and nonfinite input samples as `NA`. It applies the band's scale and offset to the remaining samples. Conversion fails if the scale or offset is nonfinite, or if a scaled elevation is nonfinite or outside the range from -1 billion to 1 billion. The default preserves values to binary64 precision. Use `--decimals 3` to reproduce the rounding in the Sherman Island example. If the raster exceeds 1,000 pixels per axis or 250,000 cells, crop it first. [Rasterio data masks](https://rasterio.readthedocs.io/en/stable/topics/masks.html) · [GDAL cropping with `-srcwin`](https://gdal.org/en/stable/programs/gdal_translate.html)
 
 Keep the original TIFF for its authoritative georeferencing. The CSV keeps elevations and grid positions. The optional sidecar represents an affine transform and the horizontal CRS. Vertical information is represented by a datum label and an elevation unit when available. Use consistent elevation units and height references for the inputs and water levels you compare. Workbench export is a headed, per-cell results table. Use the headerless converted matrix for import.
 
@@ -94,7 +94,13 @@ Checksum verification uses Web Crypto. If the workbench reports that Web Crypto 
 
 Use **Export JSON** to save the georeferencing alongside the target and sources, water level, and neighbor rule for the current analysis. Attaching that JSON keeps the current analysis active. Select **Restore scenario** to apply the saved settings.
 
-Select **Export scenario ZIP** to save the headed results CSV and its GIS JSON together. The JSON includes a `scenarioId` shared by both filenames and a `resultsFile` that names the results CSV. When Web Crypto is available, `resultsSha256` records the SHA-256 of the archived results CSV. The sidecar's `csvSha256`, when present, identifies the original headerless elevation CSV.
+### Reopen a scenario archive
+
+1. Open **GIS metadata**. For an imported CSV or Sherman Island, select **Include original elevation CSV** before choosing **Export scenario ZIP**. This adds the original headerless input, byte for byte.
+2. Unzip the archive and open a fresh workbench. Choose **Import CSV** and select the `.elevation.csv` file named by `inputFile` in the archived JSON.
+3. Open **GIS metadata**, choose **Attach JSON**, and select the archived `.grid.json` file. Select **Restore scenario** to restore the target, sources, water level, and neighbor rule.
+
+The archive's filenames share a `scenarioId`. The sidecar's `csvSha256`, when present, identifies the original headerless input. The `resultsFile` field names the headed results CSV, and `resultsSha256` records its SHA-256 when Web Crypto is available. If the archive has no input member, select the original preset or import the original custom CSV from outside the archive before attaching the JSON. [Worked spatial join with the results CSV](#place-sherman-island-results-on-a-map)
 
 ### Place Sherman Island results on a map
 
