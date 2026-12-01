@@ -154,6 +154,20 @@ test('audit permits GitHub no-reply addresses only in commit identity fields', (
   assert.equal(dirty.stdout.includes(bot), false);
 });
 
+test('audit matches short private acronyms in text but not inside unrelated identifiers', (t) => {
+  const root = fixture(t, ['audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  write(root, 'identifier.txt', 'const cleanupAbcHelper = 0;');
+  const clean = runAudit(root, 'ABC');
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.match(clean.stdout, /Private term occurrences: 0/);
+
+  write(root, 'context.txt', 'Affiliation: abc-Research');
+  const dirty = runAudit(root, 'ABC');
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Private term occurrences: 1/);
+});
+
 test('audit recognizes desktop and Linux home paths alongside file URLs', (t) => {
   const root = fixture(t, ['audit.mjs']);
   git(root, 'init', '--quiet', '--template=');

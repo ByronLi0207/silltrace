@@ -40,7 +40,11 @@ function gitRecords(...args) {
   return git(...args).toString('utf8').split('\0').filter(Boolean);
 }
 
-function countSubstring(text, term) {
+function countPrivateTerm(text, term) {
+  if (/^[a-z]{1,3}$/.test(term)) {
+    const acronym = new RegExp('(?<![\\p{L}\\p{N}])' + term + '(?![\\p{L}\\p{N}])', 'gu');
+    return Array.from(text.matchAll(acronym)).length;
+  }
   let matches = 0;
   for (let start = text.indexOf(term); start !== -1; start = text.indexOf(term, start + term.length)) {
     matches += 1;
@@ -67,7 +71,7 @@ function scan(text, location, commit = false) {
     Array.from(text.matchAll(cjk)).length,
     Array.from(text.matchAll(homePath)).length,
     countEmails(text, commit),
-    privateTerms.reduce((total, term) => total + countSubstring(lower, term), 0),
+    privateTerms.reduce((total, term) => total + countPrivateTerm(lower, term), 0),
     credentialSignatures.reduce((total, pattern) => total + Array.from(text.matchAll(pattern)).length, 0),
   ];
   counts.forEach((count, index) => {
