@@ -2,9 +2,18 @@
 
 **Find the first water level that connects each terrain cell to a source, then trace the route that makes it possible.**
 
+[Run the workbench locally](#quick-start) · [Reproduce the numbers](#reproduce-the-results)
+
 ![Silltrace running on Twin Basin at 5.8 m. Teal cells connect to the source on the left. The amber basin on the right lies below that level but remains isolated. A dashed route crosses the controlling spill cell at 6.719 m.](docs/workbench.png)
 
 At **5.800 m**, Twin Basin has **2,714** low cells that an elevation-only map would color as water even though they have no connected route to the source at that level. Select the interior cell at **(144, 58)** to see its threshold of **6.719 m** and trace a route through **(93, 55)**. Use **Set water to spill level** to see the basin connect.
+
+<details>
+<summary>See the basin connect at 6.719 m</summary>
+
+![Silltrace after setting the Twin Basin water level to 6.719 m. The selected cell is now connected and teal covers most of the former amber basin. The inspector counts 11,504 connected cells.](docs/workbench-connected.png)
+
+</details>
 
 Silltrace gives GIS students, educators, and raster analysts a way to check why a cell is isolated, see whether diagonal connectivity changes the result, and export the exact thresholds and routes for further inspection.
 
@@ -12,13 +21,22 @@ Silltrace gives GIS students, educators, and raster analysts a way to check why 
 
 Use [Node.js 22 or later](https://nodejs.org/). The workbench and engine have no runtime dependencies, account, API key, or GPU requirement.
 
-From a local copy of the repository, run:
+Run the preview from a local copy of the repository.
 
 ```sh
 npm start
 ```
 
-Open the loopback address printed in the terminal. Twin Basin loads by default. Change the water level, switch to **Elevation only** to compare the naïve threshold, or choose **Sherman Island** to explore real terrain. Click a cell to inspect its route. To move or add water sources, use **Edit sources** and select cells on the map. On the keyboard, focus the map and use the arrow keys and Enter.
+Open the loopback address printed in the terminal. The preview tries port 4173 and chooses an available port if it is occupied. Use `npm start -- --port 0` to request an available port directly.
+
+Twin Basin loads by default. Change the water level, switch to **Elevation only** to compare the naïve threshold, or choose **Sherman Island** to explore real terrain. Click the map or enter a column and row to inspect a cell. Zoom follows the selected cell. To move or add water sources, use **Edit sources** and select cells on the map. On the keyboard, focus the map and use the arrow keys and Enter.
+
+For the offline install check and automated tests, run these commands in the same checkout.
+
+```sh
+npm ci --offline
+npm test
+```
 
 ## Reproduce the results
 
@@ -47,9 +65,11 @@ Choose **Import CSV** and provide an unquoted numeric matrix with no header. One
 NA,5,2
 ```
 
-The browser selects the first lowest valid cell as the initial source. Set additional sources with **Edit sources**. Coordinates are zero-based `(column, row)` from the top left. The app keeps imports in the browser and uses the grid's own elevation units.
+The browser selects the first lowest valid cell as the initial source. Set additional sources with **Edit sources**. Coordinates are zero-based `(column, row)` from the top left. The inspector displays connection and elevation values with enough digits to recover the stored number, including scientific notation for very small values. The app keeps imports and per-terrain source, cell, water-level, and zoom settings in the current browser page. It uses the grid's own elevation units.
 
-**Export CSV** writes one row per cell with its elevation, connection level, class at the selected level, source flag, predecessor coordinates, water level, and neighbor rule. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
+For a GeoTIFF, convert the elevation band to a headerless matrix. Keep the original file for its coordinate reference system, affine transform, and height reference. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
+
+**Export CSV** writes a headed results table, with one row per cell and its elevation, connection level, current class, source flag, predecessor coordinates, water level, and neighbor rule. Import reads the headerless elevation matrix. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
 
 ## JavaScript API
 
