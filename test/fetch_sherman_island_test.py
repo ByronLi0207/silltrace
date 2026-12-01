@@ -1,6 +1,7 @@
 """Exercise output handling without making any USGS requests."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
 import importlib.util
 import io
 from os import link
@@ -74,6 +75,55 @@ class RefreshOutputs(unittest.TestCase):
                     self.refresh(**{destination: path}, succeeds=False, fetches=False)
         for path, contents in self.pinned.items():
             self.assertEqual(path.read_bytes(), contents)
+
+    def assert_offline_destination_rejected(self, destination, source):
+        arguments = ["fetch", "--output", str(destination)]
+        if source is not None:
+            arguments.extend(("--from-tiff", str(source)))
+        stderr = io.StringIO()
+        source_sha = sha256(self.pinned[self.fetch.PINNED_TIFF]).hexdigest()
+        replay_sha = sha256(NEW_CSV).hexdigest()
+        with patch.object(sys, "argv", arguments), redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+            with patch.object(self.fetch, "SOURCE_SHA256", source_sha), patch.object(self.fetch, "REPLAY_SHA256", replay_sha):
+                with patch.object(self.fetch, "urlopen") as request, patch.object(self.fetch, "to_csv", return_value=NEW_CSV) as convert:
+                    with self.assertRaises(SystemExit) as stopped:
+                        self.fetch.main()
+                    self.assertEqual(stopped.exception.code, 2)
+        request.assert_not_called()
+        convert.assert_not_called()
+        self.assertIn("protected file", stderr.getvalue())
+        for path, contents in self.pinned.items():
+            self.assertEqual(path.read_bytes(), contents)
+
+    def test_offline_modes_reject_bundled_destinations(self):
+        self.tiff.write_bytes(NEW_TIFF)
+        for source in (None, self.tiff):
+            for path, contents in self.pinned.items():
+                with self.subTest(source=source, destination=path.name):
+                    try:
+                        self.assert_offline_destination_rejected(path, source)
+                    finally:
+                        if path.read_bytes() != contents:
+                            path.write_bytes(contents)
+
+    def test_offline_modes_reject_aliases_of_bundled_csv_and_sidecar(self):
+        self.tiff.write_bytes(NEW_TIFF)
+        for source in (None, self.tiff):
+            for path, contents in self.pinned.items():
+                if path == self.fetch.PINNED_TIFF:
+                    continue
+                for alias in ("symlink", "hardlink"):
+                    with self.subTest(source=source, destination=path.name, alias=alias):
+                        if alias == "symlink":
+                            self.csv.symlink_to(path)
+                        else:
+                            link(path, self.csv)
+                        try:
+                            self.assert_offline_destination_rejected(self.csv, source)
+                        finally:
+                            self.csv.unlink()
+                            if path.read_bytes() != contents:
+                                path.write_bytes(contents)
 
     def test_refresh_rejects_symlink_and_hardlink_aliases(self):
         protected = self.root / "data" / "sherman-island.csv"

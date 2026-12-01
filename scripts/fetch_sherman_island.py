@@ -178,14 +178,12 @@ def main():
     try:
         pinned_path = PINNED_TIFF.resolve()
         tiff_path = tiff_path.resolve()
+        protected = (pinned_path, BUNDLED_CSV.resolve(), BUNDLED_SIDECAR.resolve())
         if args.refresh:
-            tiff_path, output_path = validate_outputs(
-                (tiff_path, output_path),
-                (pinned_path, BUNDLED_CSV.resolve(), BUNDLED_SIDECAR.resolve()),
-            )
+            tiff_path, output_path = validate_outputs((tiff_path, output_path), protected)
             destinations = (tiff_path, output_path)
         else:
-            (output_path,) = validate_outputs((output_path,), (pinned_path, tiff_path))
+            (output_path,) = validate_outputs((output_path,), protected + (tiff_path,))
             destinations = (output_path,)
 
         with lock_outputs(destinations):

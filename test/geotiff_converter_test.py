@@ -3,8 +3,10 @@
 # dependencies = ["rasterio==1.4.4", "numpy>=1.24"]
 # ///
 
-"""Exercise the optional GeoTIFF converter with non-affine metadata."""
+"""Exercise affine sidecars and non-affine GeoTIFF inputs."""
 
+import hashlib
+import json
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,7 @@ import rasterio
 from rasterio.control import GroundControlPoint
 from rasterio.crs import CRS
 from rasterio.errors import NotGeoreferencedWarning
+from rasterio.transform import Affine
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,9 +46,9 @@ class GeoTiffConverterTest(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
 
-    def convert(self, source, output, *options):
+    def convert(self, source, output, *options, decimals=0):
         return subprocess.run(
-            [sys.executable, str(CONVERTER), str(source), str(output), *options, "--decimals", "0"],
+            [sys.executable, str(CONVERTER), str(source), str(output), *options, "--decimals", str(decimals)],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -93,6 +96,35 @@ class GeoTiffConverterTest(unittest.TestCase):
 
     def test_rejects_rpc_for_spatial_metadata(self):
         self.assert_non_affine_rejected(use_gcps=False)
+
+    def test_affine_sidecar_matches_rotated_scaled_and_masked_csv(self):
+        source = self.directory / "rotated.tif"
+        csv = self.directory / "terrain.csv"
+        metadata = self.directory / "terrain.grid.json"
+        crs = CRS.from_epsg(32610)
+        transform = Affine(20, 30, 505000, 15, -40, 5375000)
+        with rasterio.open(
+            source, "w", driver="GTiff", width=3, height=2, count=1,
+            dtype="int16", nodata=-9999, crs=crs, transform=transform,
+        ) as raster:
+            raster.write(np.array([[4, -9999, -4], [0, 2, 10]], dtype="int16"), 1)
+            raster.scales = (0.25,)
+            raster.offsets = (12.5,)
+            raster.set_band_unit(1, "m")
+
+        result = self.convert(source, csv, "--metadata", str(metadata), decimals=2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        csv_bytes = csv.read_bytes()
+        self.assertEqual(csv_bytes, b"13.50,NA,11.50\n12.50,13.00,15.00\n")
+        sidecar = json.loads(metadata.read_text(encoding="ascii"))
+        self.assertEqual(sidecar["schema"], "silltrace-grid-v1")
+        self.assertEqual((sidecar["width"], sidecar["height"]), (3, 2))
+        self.assertEqual(sidecar["crs"]["code"], "EPSG:32610")
+        self.assertEqual(CRS.from_wkt(sidecar["crs"]["wkt"]), crs)
+        self.assertEqual(sidecar["transform"], [505000, 20, 30, 5375000, 15, -40])
+        self.assertEqual(sidecar["elevationUnit"], "m")
+        self.assertIsNone(sidecar["verticalDatum"])
+        self.assertEqual(sidecar["csvSha256"], hashlib.sha256(csv_bytes).hexdigest())
 
 
 if __name__ == "__main__":
