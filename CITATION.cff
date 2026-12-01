@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using this metadata."
+type: software
+title: Silltrace
+authors:
+  - family-names: "{{AUTHOR}}"
+version: 0.1.0
+license: MIT
+abstract: "Source-seeded terrain connectivity, exact raster thresholds, and threshold-attaining routes."
+keywords:
+  - elevation raster
+  - hydrologic connectivity
+  - priority flood
+  - visualization

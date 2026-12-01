@@ -48,8 +48,6 @@ function setLayer(layer) {
   const elevationOnly = layer === 'elevation';
   $('water-legend').textContent = elevationOnly ? 'At or below level' : 'Connected';
   $('isolated-legend').hidden = elevationOnly;
-  $('map-caption').lastChild.textContent = elevationOnly
-    ? ' Elevation-only threshold' : ' Source-seeded reachability';
 }
 
 function setDataset({ grid, source, target, level }, { id, units, caption }) {

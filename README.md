@@ -1,0 +1,106 @@
+# Silltrace
+
+**Find the first water level that connects each terrain cell to a source, then trace the route that makes it possible.**
+
+![Silltrace running on Twin Basin at 5.8 m. Teal cells connect to the source on the left. The amber basin on the right lies below that level but remains isolated. A dashed route crosses the controlling spill cell at 6.719 m.](docs/workbench.png)
+
+At **5.800 m**, Twin Basin has **2,714** low cells that an elevation-only map would color as water even though they have no connected route to the source at that level. Select the interior cell at **(144, 58)** to see its threshold of **6.719 m** and trace a route through **(93, 55)**. Use **Set water to spill level** to see the basin connect.
+
+Silltrace gives GIS students, educators, and raster analysts a way to check why a cell is isolated, see whether diagonal connectivity changes the result, and export the exact thresholds and routes for further inspection.
+
+## Quick start
+
+Use [Node.js 22 or later](https://nodejs.org/). The workbench and engine have no runtime dependencies, account, API key, or GPU requirement.
+
+From a local copy of the repository, run:
+
+```sh
+npm start
+```
+
+Open the loopback address printed in the terminal. Twin Basin loads by default. Change the water level, switch to **Elevation only** to compare the naïve threshold, or choose **Sherman Island** to explore real terrain. Click a cell to inspect its route. To move or add water sources, use **Edit sources** and select cells on the map. On the keyboard, focus the map and use the arrow keys and Enter.
+
+## Reproduce the results
+
+```sh
+npm run demo
+```
+
+This runs the same engine and presets as the browser. It prints the results below and writes `.artifacts/summary.json`, both per-cell export tables, and an importable Twin Basin grid. The generated files are ignored by Git.
+
+| Terrain | Neighbors | Initial water level | Connected cells at initial level | Low, isolated cells at initial level | Target first connects |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Twin Basin | 4 | 5.800 m | 8,296 | 2,714 | 6.719 m |
+| Twin Basin | 8 | 5.800 m | 8,296 | 2,714 | 6.653 m |
+| Sherman Island | 4 | 1.600 m | 9,534 | 13,763 | 2.254 m |
+| Sherman Island | 8 | 1.600 m | 9,534 | 13,763 | 1.911 m |
+
+Twin Basin is an original synthetic raster. Sherman Island is a public-domain U.S. Geological Survey 3D Elevation Program crop in the Sacramento–San Joaquin Delta. The input elevation at the selected Sherman Island target is -3.268 m. All counts and thresholds above are computed from the bundled grids. [Data provenance and regeneration](data/README.md)
+
+## Use your own grid
+
+Choose **Import CSV** and provide an unquoted numeric matrix with no header. One line represents one row. Use a period for decimals, a comma between fields, and `NA` or a blank field for missing data. The import accepts up to 8 MiB, 250,000 cells, and 1,000 rows or columns. Valid elevations are finite and between -1 billion and 1 billion. A single final line ending is ignored. For an entirely missing row, write the correct number of fields explicitly so the row width is unambiguous.
+
+```csv
+0,4,1
+1,3,0
+NA,5,2
+```
+
+The browser selects the first lowest valid cell as the initial source. Set additional sources with **Edit sources**. Coordinates are zero-based `(column, row)` from the top left. The app keeps imports in the browser and uses the grid's own elevation units.
+
+**Export CSV** writes one row per cell with its elevation, connection level, class at the selected level, source flag, predecessor coordinates, water level, and neighbor rule. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
+
+## JavaScript API
+
+Use the import from a checkout:
+
+```js
+import { parseGrid, solve, summarize, trace } from './src/core.mjs';
+
+const grid = parseGrid('0,3,0');
+const solution = solve(grid, [0], 4);
+
+console.log(trace(solution, 2));
+// { cells: [0, 1, 2], bottleneck: 1, level: 3 }
+
+console.log(summarize(solution, 2));
+// { connected: 1, isolated: 1, above: 1, missing: 0 }
+```
+
+Input source and target indices are row-major (`row * width + column`). Use `createGrid(width, height, elevations)` for numeric arrays and `NaN` holes. The returned `levels` array uses `Infinity` for unreachable cells and `NaN` for missing cells. Treat result arrays as read-only. `trace` returns `null` for either case. When several routes attain the same threshold, source order and fixed neighbor order determine the returned witness.
+
+## Method and validation
+
+A cell's connection level is the minimum, over all routes from any source to that cell, of the maximum elevation along a route. A priority queue expands cells in order of their connection level. Extending a route to a neighbor takes the maximum of the current level and the neighbor's elevation. Since the queue visits levels in increasing order, the first visit to a new cell gives its optimal threshold. A predecessor at each visit provides a route that attains that threshold. This uses the priority-flood idea on a source-seeded grid with `O(V log V)` time and `O(V)` space for `V` cells. [Barnes, Lehman and Mulla, Priority-Flood](https://doi.org/10.1016/j.cageo.2013.04.024)
+
+At the connection level itself, a connected cell can have zero modeled water depth. Four neighbors use shared edges. Eight neighbors also permit diagonals, including between two missing orthogonal neighbors. Missing cells block traversal through themselves. The chart samples the cumulative coverage curves for display. The inspector, map, and export compare directly against the supplied raster and water level.
+
+`npm test` exhaustively checks 4,095 small rasters against fixed-level breadth-first reachability under both adjacency rules. The Sherman Island regression compares 12 full-grid connectivity masks and both target thresholds with an independently generated SciPy result. [Reference fixture and generation instructions](data/README.md) · [SciPy labeling reference](https://docs.scipy.org/doc/scipy-1.13.1/reference/generated/scipy.ndimage.label.html)
+
+| Related tool | Its scope | Silltrace's scope |
+| --- | --- | --- |
+| [Priority-Flood reference implementation](https://github.com/r-barnes/Barnes2013-Depressions) | Depression filling from raster edges, watershed labels and flow directions | Arbitrary source cells and threshold-attaining paths |
+| [pysheds](https://pypi.org/project/pysheds/) | Python DEM conditioning, flow accumulation and watershed delineation | Browser inspection of fixed-source reach and barriers |
+| [@gcu/raster](https://www.npmjs.com/package/@gcu/raster?activeTab=code) | JavaScript raster processing with priority-flood depression filling | Interactive water levels and per-cell connections and predecessors |
+| [GRASS GIS r.lake](https://grass.osgeo.org/grass-stable/manuals/r.lake.html) | Seeded lake extent and depth at a supplied level | One solve yields every first connection level, with route and bottleneck inspection |
+
+The [NOAA Sea Level Rise Viewer](https://coast.noaa.gov/slr/index.html) also distinguishes hydrologically connected areas from isolated low areas. It provides mapped coastal scenarios. Silltrace focuses on inspecting arbitrary elevation matrices and explaining their raster connections.
+
+## Limits
+
+Silltrace models static equal-level surface connectivity. It omits water supply and travel time, friction, drainage infrastructure, levee condition, tidal effects, and elevation uncertainty. Results depend on raster resolution, extent, vertical datum, and adjacency. A path outside the raster is outside the model. The highest cell on the reported route may tie with other cells and need not occur on every threshold-attaining route. Use the workbench for exploration and raster checks. Flood forecasting and engineering decisions require other evidence and models.
+
+## GitHub Pages
+
+`npm run build` creates `dist/`. It contains the static workbench with relative asset paths, suitable for a repository subpath. Preview that configuration with `npm start -- --base /silltrace/`. To host the demo on GitHub, select **GitHub Actions** as the Pages source and use the included **GitHub Pages** workflow on `main`. [GitHub Pages publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+
+## Citation
+
+{{AUTHOR}} (2026). *Silltrace* (version 0.1.0) [Software]. See [CITATION.cff](CITATION.cff).
+
+The software is [MIT licensed](LICENSE). The [USGS raster has separate public-domain terms](data/README.md).
+
+## Development note
+
+This project was developed with AI coding assistants under the author's direction; the author reviewed the code, tests and documentation.

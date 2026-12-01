@@ -54,7 +54,6 @@
 
         <div id="map-shell" class="map-shell">
           <canvas id="terrain-map" tabindex="0" aria-label="Terrain raster" aria-describedby="map-help"></canvas>
-          <div class="map-caption" id="map-caption" aria-hidden="true"><span></span> Source-seeded reachability</div>
         </div>
         <div class="map-tools">
           <div id="legend" class="legend" aria-label="Map legend">
@@ -73,50 +72,51 @@
           <input id="level-slider" type="range" step="any" aria-label="Water level" aria-describedby="level-scale">
           <div class="level-scale" id="level-scale"><span id="level-min"></span><span id="level-max"></span></div>
         </div>
+        <p id="map-help" class="map-help">Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.</p>
       </section>
 
-      <aside class="panel inspector" aria-labelledby="inspect-title">
-        <div class="inspector-head">
-          <h2 id="inspect-title">Cell inspector</h2>
-          <output id="cell-coordinates" class="coordinates"></output>
-        </div>
-        <p class="cell-state" id="cell-state"></p>
-        <div class="threshold-readout">
-          <div class="small-label" id="threshold-label">First connected at</div>
-          <div id="threshold-value" class="threshold-value"></div>
-        </div>
-        <button id="jump-button" class="button primary" type="button">Set water to spill level <span aria-hidden="true">↗</span></button>
-        <dl class="cell-details">
-          <div><dt>Cell elevation</dt><dd id="cell-elevation"></dd></div>
-          <div><dt id="route-detail-label">Highest cell on route</dt><dd id="route-detail"></dd></div>
-        </dl>
-        <div class="coverage" aria-labelledby="coverage-title">
-          <h3 id="coverage-title">At this water level</h3>
-          <div class="coverage-bar" aria-hidden="true"><span id="bar-connected"></span><span id="bar-isolated"></span><span id="bar-above"></span></div>
-          <dl>
-            <div><dt><i class="key water"></i>Connected</dt><dd id="count-connected"></dd></div>
-            <div><dt><i class="key isolated"></i>Low, isolated</dt><dd id="count-isolated"></dd></div>
-            <div><dt><i class="key land"></i>Above level</dt><dd id="count-above"></dd></div>
+      <div class="side-stack">
+        <aside class="panel inspector" aria-labelledby="inspect-title">
+          <div class="inspector-head">
+            <h2 id="inspect-title">Cell inspector</h2>
+            <output id="cell-coordinates" class="coordinates"></output>
+          </div>
+          <p class="cell-state" id="cell-state"></p>
+          <div class="threshold-readout">
+            <div class="small-label" id="threshold-label">First connected at</div>
+            <div id="threshold-value" class="threshold-value"></div>
+          </div>
+          <button id="jump-button" class="button primary" type="button">Set water to spill level <span aria-hidden="true">↗</span></button>
+          <dl class="cell-details">
+            <div><dt>Cell elevation</dt><dd id="cell-elevation"></dd></div>
+            <div><dt id="route-detail-label">Highest cell on route</dt><dd id="route-detail"></dd></div>
           </dl>
-        </div>
-        <div class="inspector-foot">
-          <fieldset class="segments neighbors" aria-label="Neighbor rule">
-            <label><input type="radio" name="neighbors" value="4" checked><span>4 neighbors</span></label>
-            <label><input type="radio" name="neighbors" value="8"><span>8 neighbors</span></label>
-          </fieldset>
-          <button id="export-button" class="button text" type="button">Export CSV <span aria-hidden="true">↓</span></button>
-        </div>
-      </aside>
+          <div class="coverage" aria-labelledby="coverage-title">
+            <h3 id="coverage-title">At this water level</h3>
+            <div class="coverage-bar" aria-hidden="true"><span id="bar-connected"></span><span id="bar-isolated"></span><span id="bar-above"></span></div>
+            <dl>
+              <div><dt><i class="key water"></i>Connected</dt><dd id="count-connected"></dd></div>
+              <div><dt><i class="key isolated"></i>Low, isolated</dt><dd id="count-isolated"></dd></div>
+              <div><dt><i class="key land"></i>Above level</dt><dd id="count-above"></dd></div>
+            </dl>
+          </div>
+          <div class="inspector-foot">
+            <fieldset class="segments neighbors" aria-label="Neighbor rule">
+              <label><input type="radio" name="neighbors" value="4" checked><span>4 neighbors</span></label>
+              <label><input type="radio" name="neighbors" value="8"><span>8 neighbors</span></label>
+            </fieldset>
+            <button id="export-button" class="button text" type="button">Export CSV <span aria-hidden="true">↓</span></button>
+          </div>
+        </aside>
+        <section class="panel chart-panel" aria-labelledby="profile-title">
+          <div class="chart-head"><h2 id="profile-title">Route elevation</h2><span id="route-count"></span></div>
+          <canvas id="profile-chart" role="img" aria-label="Elevation by step along the selected route"></canvas>
+          <p id="profile-note" class="chart-note"></p>
+        </section>
+      </div>
     </div>
 
-    <p id="map-help" class="map-help">Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.</p>
-
     <div class="analysis-grid">
-      <section class="panel chart-panel" aria-labelledby="profile-title">
-        <div class="chart-head"><h2 id="profile-title">Route elevation</h2><span id="route-count"></span></div>
-        <canvas id="profile-chart" role="img" aria-label="Elevation by step along the selected route"></canvas>
-        <p id="profile-note" class="chart-note"></p>
-      </section>
       <section class="panel chart-panel" aria-labelledby="curve-title">
         <div class="chart-head"><h2 id="curve-title">Reach by water level</h2><span id="valid-count"></span></div>
         <canvas id="coverage-chart" role="img" aria-label="Connected and low-lying cell shares by water level"></canvas>
