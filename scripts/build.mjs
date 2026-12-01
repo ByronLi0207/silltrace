@@ -1,5 +1,6 @@
 import {
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -14,6 +15,7 @@ const browserTypes = new Set([
   '.css', '.csv', '.gif', '.geojson', '.jpeg', '.jpg', '.js', '.json',
   '.mjs', '.png', '.svg', '.tsv', '.webp', '.woff2',
 ]);
+const dataDownloads = new Set([join('data', 'README.md'), join('data', 'source', 'sherman-island-3dep.tif')]);
 
 function assetsIn(path) {
   if (!lstatSync(join(root, path)).isDirectory()) {
@@ -24,7 +26,7 @@ function assetsIn(path) {
     const child = join(path, entry.name);
     if (entry.isDirectory()) return assetsIn(child);
     if (!entry.isFile()) return [];
-    return browserTypes.has(extname(entry.name)) || child === join('data', 'README.md')
+    return browserTypes.has(extname(entry.name)) || dataDownloads.has(child)
       ? [child]
       : [];
   });
@@ -44,6 +46,10 @@ export function buildSite() {
     const destination = join(output, file);
     mkdirSync(dirname(destination), { recursive: true });
     copyFileSync(join(root, file), destination);
+  }
+  const offlineBundle = join(root, 'docs', 'silltrace.html');
+  if (existsSync(offlineBundle) && lstatSync(offlineBundle).isFile()) {
+    copyFileSync(offlineBundle, join(output, 'silltrace.html'));
   }
   writeFileSync(join(output, '.nojekyll'), '');
   return output;

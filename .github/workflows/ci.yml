@@ -28,13 +28,19 @@ jobs:
       - run: npm ci --offline
       - run: npm test
       - run: npm run demo
+      - run: npm run bundle -- --check
       - run: npm run build
       - run: npm run audit
 
   browser:
     # Use the x64 runner image, which includes stable Google Chrome.
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        engine: [chromium, firefox]
+    env:
+      SILLTRACE_BROWSER_ENGINE: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,4 +50,6 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm --prefix tools/browser ci --no-audit --no-fund --ignore-scripts
+      - if: matrix.engine == 'firefox'
+        run: npm --prefix tools/browser exec -- playwright-core install --with-deps firefox
       - run: npm --prefix tools/browser test

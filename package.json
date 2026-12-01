@@ -19,6 +19,7 @@
   "scripts": {
     "test": "node --test",
     "demo": "node scripts/demo.mjs",
+    "bundle": "node scripts/bundle.mjs",
     "build": "node scripts/build.mjs",
     "start": "node scripts/serve.mjs",
     "audit": "node scripts/audit.mjs"
