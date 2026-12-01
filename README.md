@@ -136,7 +136,7 @@ When served over HTTP or HTTPS, larger imports, solves, and exports use a browse
 
 ## Citation
 
-{{AUTHOR}} (2026). *Silltrace* (version 0.1.0) [Software]. See [CITATION.cff](CITATION.cff).
+ByronLi0207 (2026). *Silltrace* (version 0.1.0) [Software]. See [CITATION.cff](CITATION.cff).
 
 The software is [MIT licensed](LICENSE). The [USGS raster has separate public-domain terms](data/README.md).
 

@@ -54,7 +54,7 @@ function git(root, ...args) {
   return execFileSync(
     'git',
     [
-      '-c', 'user.name={{AUTHOR}}',
+      '-c', 'user.name=ByronLi0207',
       '-c', 'user.email=noreply@example.com',
       '-c', 'commit.gpgsign=false',
       ...args,
