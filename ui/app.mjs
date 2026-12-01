@@ -1,6 +1,7 @@
 import { MAX_CSV_BYTES, parseGrid, solve, summarize, trace } from '../src/core.mjs';
 import { connectionCsv } from '../src/export.mjs';
 import { PRESETS, resolvePreset } from '../src/presets.mjs';
+import { MAX_METADATA_BYTES, buildRasterMetadata, parseRasterMetadata, sha256Hex } from '../src/raster-metadata.mjs';
 import { createMapRenderer, drawCoverage, drawRoute, format, mapCellAt } from './visuals.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -20,8 +21,12 @@ const maxZoom = 16;
 const state = { neighbors: 4, layer: 'connected', sourceMode: false };
 const savedViews = new Map();
 const presetData = new Map([['basin', resolvePreset('basin')]]);
+const rasterSidecars = new WeakMap();
+const csvDigests = new WeakMap();
 let pendingPaint = 0;
 let dataRequest = 0;
+let metadataRequest = 0;
+let pendingSherman;
 
 function message(text = '', isError = false) {
   const notice = $('notice');
@@ -32,6 +37,24 @@ function message(text = '', isError = false) {
 
 function coordinates(index) {
   return `${index % state.grid.width}, ${Math.floor(index / state.grid.width)}`;
+}
+
+function updateMetadataStatus() {
+  const metadata = rasterSidecars.get(state.grid);
+  state.units = metadata?.elevationUnit ?? state.defaultUnits;
+  const details = [];
+  if (metadata?.crs) details.push(metadata.crs.code ?? 'CRS WKT');
+  if (metadata?.transform) details.push('affine transform');
+  if (metadata?.verticalDatum) details.push(metadata.verticalDatum);
+  $('metadata-status').textContent = details.length
+    ? 'Attached: ' + details.join(' · ')
+    : 'No spatial reference attached.';
+}
+
+function rememberCsvDigest(grid, bytes) {
+  if (globalThis.crypto?.subtle) {
+    csvDigests.set(grid, sha256Hex(bytes).catch(() => null));
+  }
 }
 
 function bounds() {
@@ -71,7 +94,7 @@ function setDataset({ grid, source, target, level }, { id, units, caption }) {
   state.target = view?.target ?? target;
   state.level = view?.level ?? level;
   state.zoom = view?.zoom ?? 1;
-  state.units = units;
+  state.defaultUnits = units;
   state.dataset = id;
   state.elevationOrder = grid.elevations.filter(Number.isFinite).sort();
   state.levelBounds = bounds();
@@ -90,6 +113,7 @@ function setDataset({ grid, source, target, level }, { id, units, caption }) {
   rowInput.max = String(grid.height - 1);
   updateCoordinateInputs();
   updateZoomInputs();
+  updateMetadataStatus();
   updateLevelInputs();
   recompute();
   requestPaint();
@@ -105,8 +129,8 @@ function updateLevelInputs() {
   levelNumber.value = value;
   levelNumber.style.setProperty('--value-chars', `${Math.max(8, value.length + 1)}ch`);
   $('level-units').textContent = state.units;
-  $('level-min').textContent = `${format(low)} ${state.units}`;
-  $('level-max').textContent = `${format(high)} ${state.units}`;
+  $('level-min').textContent = `${low} ${state.units}`;
+  $('level-max').textContent = `${high} ${state.units}`;
 }
 
 function setLevel(level) {
@@ -159,6 +183,12 @@ function renderInspector() {
   $('cell-coordinates').textContent = `(${coordinates(target)})`;
   $('cell-state').textContent = description;
   $('cell-state').dataset.kind = kind;
+  const announcement = `Cell ${coordinates(target)}. ${description}.` +
+    (route ? ` First connected at ${route.level} ${units}.` : '');
+  const status = $('selection-status');
+  if (status.textContent !== announcement) status.textContent = announcement;
+  $('spill-legend').hidden = state.layer !== 'connected' || !route ||
+    route.bottleneck === target || result.sources.includes(route.bottleneck);
   const threshold = $('threshold-value');
   const thresholdText = route ? String(route.level) : '—';
   threshold.title = route ? thresholdText : '';
@@ -300,6 +330,33 @@ jumpButton.addEventListener('click', () => {
   if (state.route) setLevel(state.route.level);
 });
 
+async function presetAsset(elementId, filename) {
+  const stored = $(elementId);
+  if (stored) return new TextEncoder().encode(stored.textContent);
+  const response = await fetch(new URL('../data/' + filename, import.meta.url));
+  if (!response.ok) throw new Error('The bundled raster could not be loaded.');
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function loadShermanIsland() {
+  const [bytes, metadataBytes] = await Promise.all([
+    presetAsset('bundled-sherman-island', PRESETS.sherman.file),
+    presetAsset('bundled-sherman-metadata', 'sherman-island.grid.json').catch(() => null),
+  ]);
+  const decoder = new TextDecoder();
+  const data = resolvePreset('sherman', decoder.decode(bytes));
+  rememberCsvDigest(data.grid, bytes);
+  if (metadataBytes) {
+    try {
+      const metadata = parseRasterMetadata(decoder.decode(metadataBytes), data.grid, await csvDigests.get(data.grid));
+      rasterSidecars.set(data.grid, metadata);
+    } catch {
+      // The terrain stays usable if the optional reference cannot be verified.
+    }
+  }
+  return data;
+}
+
 terrainSelect.addEventListener('change', async () => {
   const id = terrainSelect.value;
   const request = ++dataRequest;
@@ -311,9 +368,10 @@ terrainSelect.addEventListener('change', async () => {
   try {
     if (!presetData.has(id)) {
       message('Loading the bundled Sherman Island raster…');
-      const response = await fetch(new URL(`../data/${PRESETS[id].file}`, import.meta.url));
-      if (!response.ok) throw new Error('The bundled raster could not be loaded.');
-      presetData.set(id, resolvePreset(id, await response.text()));
+      pendingSherman ??= loadShermanIsland().then((data) => presetData.set(id, data)).finally(() => {
+        pendingSherman = undefined;
+      });
+      await pendingSherman;
     }
     if (request !== dataRequest) return;
     setDataset(presetData.get(id), { id, ...PRESETS[id] });
@@ -333,9 +391,10 @@ fileInput.addEventListener('change', async () => {
   const request = ++dataRequest;
   try {
     if (file.size > MAX_CSV_BYTES) throw new Error('The terrain CSV exceeds the 8 MiB limit.');
-    const text = await file.text();
+    const bytes = await file.arrayBuffer();
     if (request !== dataRequest) return;
-    const grid = parseGrid(text);
+    const grid = parseGrid(new TextDecoder().decode(bytes));
+    rememberCsvDigest(grid, bytes);
     const source = grid.elevations.indexOf(grid.min);
     const center = Math.floor(grid.height / 2) * grid.width + Math.floor(grid.width / 2);
     const target = Number.isFinite(grid.elevations[center]) ? center : source;
@@ -357,14 +416,71 @@ fileInput.addEventListener('change', async () => {
   }
 });
 
-$('export-button').addEventListener('click', () => {
-  const blob = new Blob([connectionCsv(state.result, state.level)], { type: 'text/csv;charset=utf-8' });
+function downloadFile(contents, type, filename) {
+  const blob = new Blob([contents], { type });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `silltrace-${state.dataset}.csv`;
+  link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+$('export-button').addEventListener('click', () => {
+  downloadFile(connectionCsv(state.result, state.level), 'text/csv;charset=utf-8', `silltrace-${state.dataset}.csv`);
+});
+
+const metadataInput = $('metadata-input');
+$('import-metadata-button').addEventListener('click', () => metadataInput.click());
+metadataInput.addEventListener('change', async () => {
+  const file = metadataInput.files[0];
+  metadataInput.value = '';
+  if (!file) return;
+  const grid = state.grid;
+  const terrainRequest = dataRequest;
+  const request = ++metadataRequest;
+  const isCurrent = () => request === metadataRequest && terrainRequest === dataRequest && state.grid === grid;
+  try {
+    if (file.size > MAX_METADATA_BYTES) throw new Error('The GIS metadata exceeds the 4 MiB limit.');
+    const [text, digest] = await Promise.all([file.text(), csvDigests.get(grid)]);
+    if (!isCurrent()) return;
+    const metadata = parseRasterMetadata(text, grid, digest);
+    rasterSidecars.set(grid, metadata);
+    if (metadata.selection) {
+      const { target, sources, waterLevel, neighbors } = metadata.selection;
+      const index = ([column, row]) => row * grid.width + column;
+      state.target = index(target);
+      state.sources = sources.map(index);
+      state.level = waterLevel;
+      state.levelBounds = bounds();
+      state.neighbors = neighbors;
+      document.querySelector(`input[name="neighbors"][value="${neighbors}"]`).checked = true;
+      updateCoordinateInputs();
+      recompute();
+    }
+    updateMetadataStatus();
+    updateLevelInputs();
+    message('GIS metadata attached to the current grid.');
+    requestPaint();
+  } catch (error) {
+    if (isCurrent()) message(error.message, true);
+  }
+});
+
+$('export-metadata-button').addEventListener('click', async () => {
+  const { dataset, grid, neighbors, level, sources, target, units } = state;
+  const metadata = rasterSidecars.get(grid);
+  const pair = (index) => [index % grid.width, Math.floor(index / grid.width)];
+  const selection = { target: pair(target), sources: sources.map(pair), waterLevel: level, neighbors };
+  const elevationUnit = metadata?.elevationUnit ?? (units === 'units' ? null : units);
+  try {
+    const output = buildRasterMetadata(grid, metadata, await csvDigests.get(grid), elevationUnit, selection);
+    let json = JSON.stringify(output, null, 2) + '\n';
+    if (new Blob([json]).size > MAX_METADATA_BYTES) json = JSON.stringify(output) + '\n';
+    downloadFile(json, 'application/json;charset=utf-8', `silltrace-${dataset}.grid.json`);
+  } catch (error) {
+    message(error.message, true);
+  }
 });
 
 const observer = new ResizeObserver(requestPaint);

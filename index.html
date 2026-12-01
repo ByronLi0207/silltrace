@@ -61,6 +61,9 @@
             <span id="isolated-legend"><i class="key isolated"></i>Low, isolated</span>
             <span><i class="key land"></i>Above level</span>
             <span id="missing-legend" hidden><i class="key missing"></i>No data</span>
+            <span><i class="key source"></i>Source</span>
+            <span><i class="key target"></i>Target</span>
+            <span id="spill-legend"><i class="key spill"></i>Spill point</span>
           </div>
           <button id="source-mode" class="button text" type="button" aria-pressed="false">Edit sources</button>
         </div>
@@ -91,8 +94,9 @@
         <aside class="panel inspector" aria-labelledby="inspect-title">
           <div class="inspector-head">
             <h2 id="inspect-title">Cell inspector</h2>
-            <output id="cell-coordinates" class="coordinates"></output>
+            <output id="cell-coordinates" class="coordinates" aria-live="off"></output>
           </div>
+          <p class="sr-only" id="selection-status" role="status" aria-atomic="true"></p>
           <p class="cell-state" id="cell-state"></p>
           <div class="threshold-readout">
             <div class="small-label" id="threshold-label">First connected at</div>
@@ -119,6 +123,15 @@
             </fieldset>
             <button id="export-button" class="button text" type="button">Export CSV <span aria-hidden="true">↓</span></button>
           </div>
+          <details id="metadata-tools" class="metadata-tools">
+            <summary>GIS metadata</summary>
+            <p id="metadata-status"></p>
+            <div class="metadata-actions">
+              <button id="import-metadata-button" class="button secondary" type="button">Attach JSON</button>
+              <button id="export-metadata-button" class="button text" type="button">Export JSON <span aria-hidden="true">↓</span></button>
+              <input id="metadata-input" type="file" accept=".json,application/json" hidden>
+            </div>
+          </details>
         </aside>
         <section class="panel chart-panel" aria-labelledby="profile-title">
           <div class="chart-head"><h2 id="profile-title">Route elevation</h2><span id="route-count"></span></div>
