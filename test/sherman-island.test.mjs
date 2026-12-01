@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { parseGrid, solve, summarize, trace } from '../src/core.mjs';
+
+const reference = JSON.parse(readFileSync(new URL('./fixtures/sherman-island-scipy.json', import.meta.url), 'utf8'));
+const csv = readFileSync(new URL('../data/sherman-island.csv', import.meta.url), 'utf8');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+test('Sherman Island has the same masks and target thresholds as SciPy', () => {
+  assert.equal(sha256(csv), reference.rasterSha256);
+  const grid = parseGrid(csv);
+  assert.deepEqual([grid.width, grid.height], reference.dimensions);
+
+  const indexOf = ([column, row]) => row * grid.width + column;
+  const source = indexOf(reference.source);
+  const target = indexOf(reference.target);
+  for (const { neighbors, targetLevel, waterLevels } of reference.cases) {
+    const result = solve(grid, [source], neighbors);
+    const route = trace(result, target);
+    assert.equal(route.level, targetLevel);
+    assert.equal(route.cells[0], source);
+    assert.equal(route.cells.at(-1), target);
+    assert.equal(grid.elevations[route.bottleneck], targetLevel);
+    for (const { level, connected, isolated, maskSha256 } of waterLevels) {
+      const context = `${neighbors} neighbors at ${level} m`;
+      const counts = summarize(result, level);
+      assert.equal(counts.connected, connected, context);
+      assert.equal(counts.isolated, isolated, context);
+      const mask = Uint8Array.from(result.levels, value => Number(value <= level));
+      assert.equal(sha256(mask), maskSha256, context);
+    }
+  }
+});

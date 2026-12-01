@@ -1,0 +1,103 @@
+{
+  "scipyVersion": "1.13.1",
+  "method": "scipy.ndimage.label on elevation <= water level masks",
+  "dimensions": [
+    200,
+    120
+  ],
+  "source": [
+    55,
+    60
+  ],
+  "target": [
+    160,
+    60
+  ],
+  "rasterSha256": "cdaa12bed20a86263a69c4ccefa97580b7614cf5cabe298e3b0b58c13c216f1d",
+  "cases": [
+    {
+      "neighbors": 4,
+      "targetLevel": 2.254,
+      "waterLevels": [
+        {
+          "level": 1.0,
+          "connected": 0,
+          "isolated": 13642,
+          "maskSha256": "151ff79f29e96d211576b9a2e3e78f518b26109916616945d50cdee82dd2ba8b"
+        },
+        {
+          "level": 1.14,
+          "connected": 9356,
+          "isolated": 13678,
+          "maskSha256": "496a10d2e7108556f96a0b6dc4c4450ca9a0a5fa5ad961428322232519cfd25a"
+        },
+        {
+          "level": 1.6,
+          "connected": 9534,
+          "isolated": 13763,
+          "maskSha256": "35ce1122b54651846cf6948fd99fe265333963e0656587f03b9e7c1cb6e9d8dc"
+        },
+        {
+          "level": 2.253,
+          "connected": 9578,
+          "isolated": 13897,
+          "maskSha256": "49493ca053a7dc14f9ebd7dd1cdc3ab5bdfac7808d2715a43c1b3efb25852f4a"
+        },
+        {
+          "level": 2.254,
+          "connected": 20123,
+          "isolated": 3353,
+          "maskSha256": "ed34dc2c8658bb34ffc267af50414edaab1f1c1091cad62cc2d16b05e8272649"
+        },
+        {
+          "level": 3.0,
+          "connected": 23764,
+          "isolated": 0,
+          "maskSha256": "6a62a30498fd6afc6f31c88b490ac3b50ff5684ed73514d436c3ea1408f66927"
+        }
+      ]
+    },
+    {
+      "neighbors": 8,
+      "targetLevel": 1.911,
+      "waterLevels": [
+        {
+          "level": 1.0,
+          "connected": 0,
+          "isolated": 13642,
+          "maskSha256": "151ff79f29e96d211576b9a2e3e78f518b26109916616945d50cdee82dd2ba8b"
+        },
+        {
+          "level": 1.14,
+          "connected": 9356,
+          "isolated": 13678,
+          "maskSha256": "496a10d2e7108556f96a0b6dc4c4450ca9a0a5fa5ad961428322232519cfd25a"
+        },
+        {
+          "level": 1.6,
+          "connected": 9534,
+          "isolated": 13763,
+          "maskSha256": "35ce1122b54651846cf6948fd99fe265333963e0656587f03b9e7c1cb6e9d8dc"
+        },
+        {
+          "level": 1.91,
+          "connected": 9554,
+          "isolated": 13819,
+          "maskSha256": "068ee8859362cc5e6f0a9bd1ad647b7f64be19ac8a4eb5d6a9f71e5733ffef42"
+        },
+        {
+          "level": 1.911,
+          "connected": 23374,
+          "isolated": 0,
+          "maskSha256": "d58bdcd39fb23bc5951918f3da980d260ee6499f9ecd5b6a2016cb985507926f"
+        },
+        {
+          "level": 3.0,
+          "connected": 23764,
+          "isolated": 0,
+          "maskSha256": "6a62a30498fd6afc6f31c88b490ac3b50ff5684ed73514d436c3ea1408f66927"
+        }
+      ]
+    }
+  ]
+}
