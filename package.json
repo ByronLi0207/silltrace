@@ -1,0 +1,26 @@
+{
+  "name": "silltrace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Trace the water level and terrain path that connect a source to each raster cell.",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./src/core.mjs",
+  "files": [
+    "src/core.mjs",
+    "README.md",
+    "LICENSE",
+    "CITATION.cff",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node scripts/demo.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/serve.mjs",
+    "audit": "node scripts/audit.mjs"
+  }
+}
