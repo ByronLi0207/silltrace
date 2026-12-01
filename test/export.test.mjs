@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseGrid, solve } from '../src/core.mjs';
-import { connectionCsv } from '../src/export.mjs';
+import { parseGrid, solve, trace } from '../src/core.mjs';
+import { connectionCsv, routeCsv } from '../src/export.mjs';
 
 test('CSV preserves source, configuration and route evidence with explicit missing states', () => {
   const grid = parseGrid('-5,3,-2,NA,0\n');
@@ -20,4 +20,17 @@ test('CSV preserves source, configuration and route evidence with explicit missi
 test('the exact connection level is included in exported reachability', () => {
   const result = solve(parseGrid('0,1,0'), [0]);
   assert.match(connectionCsv(result, 1), /^2,0,0,1,connected,0,1,0,1,4$/m);
+});
+
+test('the selected route CSV preserves path order and the displayed spill marker', () => {
+  const grid = parseGrid('-2,3,3,-1');
+  const route = trace(solve(grid, [0]), 3);
+  assert.equal(routeCsv(grid, route), [
+    'step,column,row,elevation,source,target,spill_point',
+    '0,0,0,-2,1,0,0',
+    '1,1,0,3,0,0,1',
+    '2,2,0,3,0,0,0',
+    '3,3,0,-1,0,1,0',
+    '',
+  ].join('\n'));
 });

@@ -22,3 +22,16 @@ export function connectionCsv(result, level) {
   }
   return output.join('\n') + '\n';
 }
+
+export function routeCsv(grid, route) {
+  const { width, elevations } = grid;
+  const { cells, bottleneck } = route;
+  const output = ['step,column,row,elevation,source,target,spill_point'];
+  for (const [step, cell] of cells.entries()) {
+    output.push([
+      step, cell % width, Math.floor(cell / width), elevations[cell],
+      Number(step === 0), Number(step === cells.length - 1), Number(cell === bottleneck),
+    ].join(','));
+  }
+  return output.join('\n') + '\n';
+}
