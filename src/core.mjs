@@ -1,0 +1,210 @@
+export const MAX_CELLS = 250_000;
+export const MAX_DIMENSION = 1_000;
+export const MAX_CSV_BYTES = 8 * 1024 * 1024;
+
+const MAX_ELEVATION = 1e9;
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const EDGE_STEPS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+const ALL_STEPS = [...EDGE_STEPS, [1, -1], [1, 1], [-1, 1], [-1, -1]];
+
+function checkSize(width, height) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 1 || height < 1 || width > MAX_DIMENSION || height > MAX_DIMENSION) {
+    throw new RangeError('Grid dimensions must be integers between 1 and ' + MAX_DIMENSION + '.');
+  }
+  if (width * height > MAX_CELLS) {
+    throw new RangeError('Grid cannot contain more than ' + MAX_CELLS + ' cells.');
+  }
+}
+
+function checkElevation(value, row, column) {
+  if (!Number.isFinite(value) || Math.abs(value) > MAX_ELEVATION) {
+    throw new RangeError('Invalid elevation at row ' + row + ', column ' + column +
+      '. Use a finite number between -1e9 and 1e9, or NA for missing data.');
+  }
+}
+
+/** Create a row-major raster. NaN represents missing terrain. Treat elevations as read-only. */
+export function createGrid(width, height, elevations) {
+  checkSize(width, height);
+  const count = width * height;
+  if ((!Array.isArray(elevations) && !(elevations instanceof Float64Array)) || elevations.length !== count) {
+    throw new TypeError('Grid requires ' + count + ' elevations in an array or Float64Array.');
+  }
+  const copy = new Float64Array(count);
+  let min = Infinity;
+  let max = -Infinity;
+
+  for (let index = 0; index < count; index++) {
+    const value = elevations[index];
+    if (!Number.isNaN(value)) {
+      checkElevation(value, Math.floor(index / width) + 1, index % width + 1);
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    copy[index] = value;
+  }
+  if (min === Infinity) throw new RangeError('Grid requires at least one finite elevation.');
+  return Object.freeze({ width, height, elevations: copy, min, max });
+}
+
+/**
+ * Parse an unquoted, headerless, comma-separated raster. Ignore one terminal line
+ * ending. Interior blank rows occupy one cell, and wider rows need separators.
+ */
+export function parseGrid(text) {
+  if (typeof text !== 'string') throw new TypeError('Grid CSV must be text.');
+  if (text.length > MAX_CSV_BYTES || new TextEncoder().encode(text).length > MAX_CSV_BYTES) {
+    throw new RangeError('Grid CSV is too large. The limit is 8 MiB.');
+  }
+
+  const rows = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/, MAX_DIMENSION + 2);
+  if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop();
+  const height = rows.length;
+  const width = rows[0].split(',', MAX_DIMENSION + 1).length;
+  checkSize(width, height);
+  const elevations = new Float64Array(width * height);
+
+  for (let y = 0; y < height; y++) {
+    const fields = rows[y].split(',', width + 1);
+    if (fields.length !== width) {
+      throw new RangeError('Row ' + (y + 1) + ' requires exactly ' + width + ' comma-separated cells.');
+    }
+    for (let x = 0; x < width; x++) {
+      const field = fields[x].trim();
+      const index = y * width + x;
+      if (field === '' || /^NA$/i.test(field)) {
+        elevations[index] = NaN;
+        continue;
+      }
+      const value = DECIMAL.test(field) ? Number(field) : Infinity;
+      checkElevation(value, y + 1, x + 1);
+      elevations[index] = value;
+    }
+  }
+  return createGrid(width, height, elevations);
+}
+
+function earlier(first, second) {
+  if (first.level !== second.level) return first.level < second.level;
+  return first.order < second.order;
+}
+
+class MinHeap {
+  entries = [];
+  nextOrder = 0;
+
+  push(index, level) {
+    const entries = this.entries;
+    const entry = { index, level, order: this.nextOrder++ };
+    let slot = entries.length;
+    entries.push(entry);
+    while (slot > 0) {
+      const parent = Math.floor((slot - 1) / 2);
+      if (!earlier(entry, entries[parent])) break;
+      entries[slot] = entries[parent];
+      slot = parent;
+    }
+    entries[slot] = entry;
+  }
+
+  pop() {
+    const entries = this.entries;
+    const first = entries[0];
+    const last = entries.pop();
+    if (entries.length === 0) return first;
+
+    let slot = 0;
+    while (2 * slot + 1 < entries.length) {
+      let child = 2 * slot + 1;
+      if (child + 1 < entries.length && earlier(entries[child + 1], entries[child])) child++;
+      if (!earlier(entries[child], last)) break;
+      entries[slot] = entries[child];
+      slot = child;
+    }
+    entries[slot] = last;
+    return first;
+  }
+}
+
+function checkIndex(index, count, label) {
+  if (!Number.isInteger(index) || index < 0 || index >= count) {
+    throw new RangeError(label + ' index must be an integer between 0 and ' + (count - 1) + '.');
+  }
+}
+
+/**
+ * Solve the minimum possible highest elevation on any path from a source to each
+ * cell. Eight-neighbor movement permits crossing a diagonal between two holes.
+ * The valid source order and then step order resolve equal-priority ties.
+ */
+export function solve(grid, sources, neighbors = 4) {
+  if (neighbors !== 4 && neighbors !== 8) throw new RangeError('Neighbors must be 4 or 8.');
+  if (typeof sources?.[Symbol.iterator] !== 'function') throw new TypeError('Sources must be iterable.');
+
+  const { width, height, elevations } = grid;
+  const count = elevations.length;
+  const levels = elevations.map(value => Number.isNaN(value) ? NaN : Infinity);
+  const predecessors = new Int32Array(count).fill(-1);
+  const roots = [];
+  const frontier = new MinHeap();
+  const steps = neighbors === 4 ? EDGE_STEPS : ALL_STEPS;
+
+  for (const index of sources) {
+    checkIndex(index, count, 'Source');
+    if (Number.isNaN(elevations[index])) throw new RangeError('Source index ' + index + ' is missing data.');
+    if (levels[index] !== Infinity) continue;
+    roots.push(index);
+    levels[index] = elevations[index];
+    frontier.push(index, levels[index]);
+  }
+  if (roots.length === 0) throw new RangeError('At least one source is required.');
+
+  while (frontier.entries.length > 0) {
+    const { index, level } = frontier.pop();
+    const x = index % width;
+    const y = Math.floor(index / width);
+    for (const [dx, dy] of steps) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+      const next = ny * width + nx;
+      if (levels[next] !== Infinity) continue;
+
+      // The first candidate is optimal: popped levels are nondecreasing, and
+      // max(level, elevations[next]) is nondecreasing in the popped level.
+      levels[next] = Math.max(level, elevations[next]);
+      predecessors[next] = index;
+      frontier.push(next, levels[next]);
+    }
+  }
+  return { grid, sources: roots, neighbors, levels, predecessors };
+}
+
+/** Return one threshold-attaining route from source to target, or null when no route exists. */
+export function trace(result, target) {
+  const { grid, levels, predecessors } = result;
+  checkIndex(target, levels.length, 'Target');
+  const level = levels[target];
+  if (!Number.isFinite(level)) return null;
+
+  const cells = [];
+  for (let index = target; index !== -1; index = predecessors[index]) cells.push(index);
+  cells.reverse();
+  const bottleneck = cells.find(index => grid.elevations[index] === level);
+  return { cells, bottleneck, level };
+}
+
+/** Classify cells at a finite water level, including cells at precisely that elevation. */
+export function summarize(result, level) {
+  if (!Number.isFinite(level)) throw new RangeError('Water level must be finite.');
+  const { grid: { elevations }, levels } = result;
+  const counts = { connected: 0, isolated: 0, above: 0, missing: 0 };
+  for (let index = 0; index < levels.length; index++) {
+    if (Number.isNaN(elevations[index])) counts.missing++;
+    else if (levels[index] <= level) counts.connected++;
+    else if (elevations[index] <= level) counts.isolated++;
+    else counts.above++;
+  }
+  return counts;
+}
