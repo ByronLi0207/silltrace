@@ -11,8 +11,15 @@ const levelNumber = $('level-number');
 const terrainSelect = $('terrain-select');
 const fileInput = $('file-input');
 const jumpButton = $('jump-button');
+const columnInput = $('cell-column');
+const rowInput = $('cell-row');
+const zoomIn = $('zoom-in');
+const zoomOut = $('zoom-out');
+const maxZoom = 16;
 
 const state = { neighbors: 4, layer: 'connected', sourceMode: false };
+const savedViews = new Map();
+const presetData = new Map([['basin', resolvePreset('basin')]]);
 let pendingPaint = 0;
 let dataRequest = 0;
 
@@ -51,10 +58,19 @@ function setLayer(layer) {
 }
 
 function setDataset({ grid, source, target, level }, { id, units, caption }) {
+  if (state.dataset) {
+    savedViews.set(state.dataset, {
+      grid: state.grid, sources: state.sources, target: state.target, level: state.level, zoom: state.zoom,
+    });
+  }
+  const previous = savedViews.get(id);
+  const view = previous?.grid === grid ? previous : undefined;
+  if (!view) savedViews.delete(id);
   state.grid = grid;
-  state.sources = [source];
-  state.target = target;
-  state.level = level;
+  state.sources = view?.sources ?? [source];
+  state.target = view?.target ?? target;
+  state.level = view?.level ?? level;
+  state.zoom = view?.zoom ?? 1;
   state.units = units;
   state.dataset = id;
   state.elevationOrder = grid.elevations.filter(Number.isFinite).sort();
@@ -70,6 +86,10 @@ function setDataset({ grid, source, target, level }, { id, units, caption }) {
   $('grid-size').textContent = `${format(grid.width)} × ${format(grid.height)} cells`;
   $('map-shell').style.aspectRatio = String(Math.max(0.95, Math.min(2.2, grid.width / grid.height)));
   $('missing-legend').hidden = state.elevationOrder.length === grid.elevations.length;
+  columnInput.max = String(grid.width - 1);
+  rowInput.max = String(grid.height - 1);
+  updateCoordinateInputs();
+  updateZoomInputs();
   updateLevelInputs();
   recompute();
   requestPaint();
@@ -77,11 +97,13 @@ function setDataset({ grid, source, target, level }, { id, units, caption }) {
 
 function updateLevelInputs() {
   const [low, high] = state.levelBounds;
+  const value = String(state.level);
   levelSlider.min = String(low);
   levelSlider.max = String(high);
-  levelSlider.value = String(state.level);
-  levelSlider.setAttribute('aria-valuetext', `${format(state.level)} ${state.units}`);
-  levelNumber.value = String(state.level);
+  levelSlider.value = value;
+  levelSlider.setAttribute('aria-valuetext', `${value} ${state.units}`);
+  levelNumber.value = value;
+  levelNumber.style.setProperty('--value-chars', `${Math.max(8, value.length + 1)}ch`);
   $('level-units').textContent = state.units;
   $('level-min').textContent = `${format(low)} ${state.units}`;
   $('level-max').textContent = `${format(high)} ${state.units}`;
@@ -99,6 +121,25 @@ function setLevel(level) {
 function setTarget(index) {
   state.target = index;
   state.route = trace(state.result, index);
+  updateCoordinateInputs();
+  requestPaint();
+}
+
+function updateCoordinateInputs() {
+  const { target, grid: { width } } = state;
+  columnInput.value = String(target % width);
+  rowInput.value = String(Math.floor(target / width));
+}
+
+function updateZoomInputs() {
+  $('zoom-level').textContent = `${state.zoom}×`;
+  zoomIn.disabled = state.zoom === maxZoom;
+  zoomOut.disabled = state.zoom === 1;
+}
+
+function changeZoom(factor) {
+  state.zoom = Math.max(1, Math.min(maxZoom, state.zoom * factor));
+  updateZoomInputs();
   requestPaint();
 }
 
@@ -119,20 +160,22 @@ function renderInspector() {
   $('cell-state').textContent = description;
   $('cell-state').dataset.kind = kind;
   const threshold = $('threshold-value');
-  threshold.replaceChildren();
+  const thresholdText = route ? String(route.level) : '—';
+  threshold.title = route ? thresholdText : '';
+  threshold.dataset.long = String(thresholdText.length > 9);
   if (route) {
+    const numeric = document.createElement('span');
+    numeric.textContent = thresholdText;
     const suffix = document.createElement('small');
     suffix.textContent = units;
-    threshold.append(`${format(route.level)} `, suffix);
-    threshold.title = String(route.level);
+    threshold.replaceChildren(numeric, ' ', suffix);
   } else {
-    threshold.textContent = '—';
-    threshold.title = '';
+    threshold.textContent = thresholdText;
   }
 
   jumpButton.disabled = !route || level === route.level;
   const z = grid.elevations[target];
-  $('cell-elevation').textContent = Number.isFinite(z) ? `${format(z)} ${units}` : '—';
+  $('cell-elevation').textContent = Number.isFinite(z) ? `${z} ${units}` : '—';
   $('route-detail').textContent = route ? `(${coordinates(route.bottleneck)})` : '—';
   const stats = summarize(result, level);
   const valid = state.elevationOrder.length;
@@ -144,13 +187,13 @@ function renderInspector() {
   $('valid-count').textContent = `${format(valid)} valid cells`;
   $('route-count').textContent = route ? `${format(route.cells.length)} cells` : 'No route';
   $('profile-note').textContent = route
-    ? `Dashed teal marks the current water level (${format(level)} ${units}). The amber point marks the first highest cell.`
+    ? `Dashed teal marks the current water level (${level} ${units}). The amber point marks the first highest cell.`
     : 'Select a reachable cell to see a route.';
   map.setAttribute('aria-label', `Terrain raster. Selected cell ${coordinates(target)}. ${description}.`);
   $('coverage-chart').setAttribute('aria-label',
     `At the selected level: ${format(stats.connected)} connected cells and ${format(stats.connected + stats.isolated)} cells at or below the water level.`);
   $('profile-chart').setAttribute('aria-label', route
-    ? `Route of ${format(route.cells.length)} cells. Its highest elevation is ${format(route.level)} ${units}.`
+    ? `Route of ${format(route.cells.length)} cells. Its highest elevation is ${route.level} ${units}.`
     : 'No route to the selected cell.');
 }
 
@@ -187,7 +230,7 @@ function applyTool(index) {
 }
 
 map.addEventListener('click', (event) => {
-  const index = mapCellAt(map, state.grid, event.clientX, event.clientY);
+  const index = mapCellAt(map, state.grid, event.clientX, event.clientY, state.target, state.zoom);
   if (index !== null) applyTool(index);
 });
 
@@ -205,6 +248,17 @@ map.addEventListener('keydown', (event) => {
     applyTool(state.target);
   }
 });
+
+$('cell-navigation-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!event.currentTarget.reportValidity()) return;
+  const index = rowInput.valueAsNumber * state.grid.width + columnInput.valueAsNumber;
+  message();
+  setTarget(index);
+});
+
+zoomIn.addEventListener('click', () => changeZoom(2));
+zoomOut.addEventListener('click', () => changeZoom(0.5));
 
 $('source-mode').addEventListener('click', (event) => {
   state.sourceMode = !state.sourceMode;
@@ -246,7 +300,6 @@ jumpButton.addEventListener('click', () => {
   if (state.route) setLevel(state.route.level);
 });
 
-let shermanText;
 terrainSelect.addEventListener('change', async () => {
   const id = terrainSelect.value;
   const request = ++dataRequest;
@@ -256,14 +309,14 @@ terrainSelect.addEventListener('change', async () => {
     return;
   }
   try {
-    if (id === 'sherman' && shermanText === undefined) {
+    if (!presetData.has(id)) {
       message('Loading the bundled Sherman Island raster…');
-      const response = await fetch(new URL(`../data/${PRESETS.sherman.file}`, import.meta.url));
+      const response = await fetch(new URL(`../data/${PRESETS[id].file}`, import.meta.url));
       if (!response.ok) throw new Error('The bundled raster could not be loaded.');
-      shermanText = await response.text();
+      presetData.set(id, resolvePreset(id, await response.text()));
     }
     if (request !== dataRequest) return;
-    setDataset(resolvePreset(id, shermanText), { id, ...PRESETS[id] });
+    setDataset(presetData.get(id), { id, ...PRESETS[id] });
     message();
   } catch (error) {
     if (request !== dataRequest) return;
@@ -318,4 +371,4 @@ const observer = new ResizeObserver(requestPaint);
 observer.observe(map);
 observer.observe($('profile-chart'));
 observer.observe($('coverage-chart'));
-setDataset(resolvePreset('basin'), { id: 'basin', ...PRESETS.basin });
+setDataset(presetData.get('basin'), { id: 'basin', ...PRESETS.basin });

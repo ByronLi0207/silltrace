@@ -37,18 +37,25 @@ function contextFor(canvas) {
   return { context, width, height };
 }
 
-export function mapBounds(cssWidth, cssHeight, grid) {
-  const scale = Math.min(cssWidth / grid.width, cssHeight / grid.height);
+function axisOffset(viewLength, rasterLength, focus) {
+  if (rasterLength <= viewLength) return (viewLength - rasterLength) / 2;
+  return clamp(viewLength / 2 - focus, viewLength - rasterLength, 0);
+}
+
+export function mapBounds(cssWidth, cssHeight, grid, target = 0, zoom = 1) {
+  const scale = Math.min(cssWidth / grid.width, cssHeight / grid.height) * zoom;
+  const x = (target % grid.width + 0.5) * scale;
+  const y = (Math.floor(target / grid.width) + 0.5) * scale;
   return {
-    left: (cssWidth - scale * grid.width) / 2,
-    top: (cssHeight - scale * grid.height) / 2,
+    left: axisOffset(cssWidth, scale * grid.width, x),
+    top: axisOffset(cssHeight, scale * grid.height, y),
     scale,
   };
 }
 
-export function mapCellAt(canvas, grid, clientX, clientY) {
+export function mapCellAt(canvas, grid, clientX, clientY, target = 0, zoom = 1) {
   const rect = canvas.getBoundingClientRect();
-  const { left, top, scale } = mapBounds(rect.width, rect.height, grid);
+  const { left, top, scale } = mapBounds(rect.width, rect.height, grid, target, zoom);
   const x = Math.floor((clientX - rect.left - left) / scale);
   const y = Math.floor((clientY - rect.top - top) / scale);
   return x >= 0 && x < grid.width && y >= 0 && y < grid.height ? y * grid.width + x : null;
@@ -123,6 +130,8 @@ function circle(context, x, y, radius, fill, stroke) {
 function mapLabel(context, text, [x, y], bounds, color, placement) {
   context.font = '600 10px ui-monospace, monospace';
   const width = context.measureText(text).width + 13;
+  if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom ||
+      bounds.right - bounds.left < width + 6 || bounds.bottom - bounds.top < 26) return;
   const labelX = clamp(x - width / 2, bounds.left + 3, bounds.right - width - 3);
   const labelY = clamp(y + placement, bounds.top + 3, bounds.bottom - 23);
   context.beginPath();
@@ -140,7 +149,7 @@ export function createMapRenderer(canvas) {
   let lastRaster;
   return (state) => {
     const { context, width, height } = contextFor(canvas);
-    const { grid, result, level, layer, route, target } = state;
+    const { grid, result, level, layer, route, target, zoom } = state;
     const key = [result, level, layer];
     if (!lastRaster || key.some((value, i) => value !== lastRaster[i])) {
       raster.width = grid.width;
@@ -148,10 +157,13 @@ export function createMapRenderer(canvas) {
       backdrop.putImageData(terrainPixels(backdrop, state), 0, 0);
       lastRaster = key;
     }
-    const bounds = mapBounds(width, height, grid);
-    const { left, top, scale } = bounds;
-    bounds.right = left + scale * grid.width;
-    bounds.bottom = top + scale * grid.height;
+    const { left, top, scale } = mapBounds(width, height, grid, target, zoom);
+    const bounds = {
+      left: Math.max(0, left),
+      top: Math.max(0, top),
+      right: Math.min(width, left + scale * grid.width),
+      bottom: Math.min(height, top + scale * grid.height),
+    };
     const xy = (index) => [
       left + (index % grid.width + 0.5) * scale,
       top + (Math.floor(index / grid.width) + 0.5) * scale,

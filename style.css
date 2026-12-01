@@ -82,6 +82,16 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 #terrain-map { display: block; width: 100%; height: 100%; border-radius: 7px; cursor: crosshair; }
 #terrain-map:focus-visible { outline-offset: -3px; }
 .map-tools { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin: 7px 0 11px; }
+.cell-navigation { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; margin: 0 0 10px; }
+.cell-navigation form, .map-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cell-navigation label { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 5px; }
+.cell-navigation input { width: 5.5ch; border: 1px solid #3e5660; border-radius: 5px; background: var(--surface-deep); color: var(--text); padding: 5px 4px; font: 12px/1.4 var(--mono); appearance: textfield; }
+.cell-navigation input::-webkit-inner-spin-button { appearance: none; }
+.cell-navigation .button { min-height: 29px; padding: 5px 8px; font-size: 12px; }
+.map-zoom { gap: 5px; }
+.map-zoom .button { width: 30px; font-size: 15px; }
+.map-zoom .button:disabled { color: var(--muted); opacity: .6; }
+.map-zoom output { min-width: 3ch; text-align: center; color: var(--muted); font: 12px/1.4 var(--mono); }
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 14px; color: var(--muted); font-size: 12px; }
 .legend > span, .coverage dt { display: inline-flex; align-items: center; gap: 6px; }
 .key { width: 9px; height: 9px; border-radius: 2px; flex: none; display: inline-block; }
@@ -93,7 +103,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .level-heading { display: flex; align-items: center; justify-content: space-between; }
 .level-heading label { font-size: 14px; font-weight: 700; }
 .numeric-wrap { border: 1px solid #3e5660; border-radius: 5px; display: flex; align-items: center; gap: 2px; padding: 0 7px 0 4px; background: var(--surface-deep); }
-.numeric-wrap input { width: 90px; min-width: 0; padding: 5px 1px; border: 0; background: transparent; color: var(--teal); font: 13px/1.3 var(--mono); text-align: right; appearance: textfield; }
+.numeric-wrap input { width: var(--value-chars, 9ch); min-width: 0; padding: 5px 1px; border: 0; background: transparent; color: var(--teal); font: 13px/1.3 var(--mono); text-align: right; appearance: textfield; }
 .numeric-wrap input::-webkit-inner-spin-button { appearance: none; }
 .numeric-wrap span { font: 11px/1.4 var(--mono); color: var(--muted); }
 #level-slider { width: 100%; margin: 5px 0 1px; accent-color: var(--teal); height: 23px; display: block; }
@@ -109,7 +119,10 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .threshold-readout { margin: 16px 0 12px; }
 .small-label { color: var(--muted); font-size: 12px; font-weight: 650; }
 .threshold-value { font-size: clamp(36px, 4vw, 51px); line-height: 1.05; letter-spacing: -.075em; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.threshold-value[data-long="true"] { font: 650 16px/1.4 var(--mono); letter-spacing: -.02em; }
+.threshold-value span { user-select: all; }
 .threshold-value small { font-size: .44em; color: var(--teal); letter-spacing: -.035em; }
+.threshold-value[data-long="true"] small { font-size: .75em; }
 .inspector > .primary { justify-content: space-between; width: 100%; }
 .cell-details { margin-top: 14px; display: grid; gap: 8px; }
 .cell-details > div, .coverage dl > div { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; }

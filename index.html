@@ -64,6 +64,18 @@
           </div>
           <button id="source-mode" class="button text" type="button" aria-pressed="false">Edit sources</button>
         </div>
+        <div class="cell-navigation">
+          <form id="cell-navigation-form" aria-label="Inspect by coordinates">
+            <label for="cell-column">Column <input id="cell-column" type="number" min="0" step="1" inputmode="numeric" required></label>
+            <label for="cell-row">Row <input id="cell-row" type="number" min="0" step="1" inputmode="numeric" required></label>
+            <button id="cell-jump" class="button secondary" type="submit">Go to cell</button>
+          </form>
+          <div class="map-zoom" role="group" aria-label="Map zoom">
+            <button id="zoom-out" class="button secondary" type="button" aria-label="Zoom out" disabled>−</button>
+            <output id="zoom-level">1×</output>
+            <button id="zoom-in" class="button secondary" type="button" aria-label="Zoom in">+</button>
+          </div>
+        </div>
         <div class="level-control">
           <div class="level-heading">
             <label for="level-slider">Water level</label>
