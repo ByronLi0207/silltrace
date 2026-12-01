@@ -103,6 +103,23 @@ test('multiple sources remain roots and produce deterministic ties', () => {
   assert.deepEqual(trace(result, 4), { cells: [4], bottleneck: 4, level: 2 });
 });
 
+test('a lower source reaches a tied target first under either source order', () => {
+  const grid = parseGrid('1,5,0');
+  const route = { cells: [2, 1], bottleneck: 1, level: 5 };
+  for (const sources of [[0, 2], [2, 0]]) {
+    assert.deepEqual(trace(solve(grid, sources, 4), 1), route);
+  }
+});
+
+test('the 3 by 3 import exercise connects at its spill cell', () => {
+  const grid = parseGrid('0,4,1\n1,3,0\nNA,5,2');
+  const result = solve(grid, [0], 4);
+  assert.equal(grid.elevations[5], 0);
+  assert.deepEqual(trace(result, 5), { cells: [0, 3, 4, 5], bottleneck: 4, level: 3 });
+  assert.equal(summarize(result, 2).connected, 2);
+  assert.equal(summarize(result, 3).connected, 6);
+});
+
 test('source elevation itself sets the threshold along a downhill path', () => {
   const grid = parseGrid('3,2\n1,0');
   const result = solve(grid, [0]);

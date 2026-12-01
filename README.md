@@ -6,18 +6,13 @@
 
 Save the standalone HTML file, then open it in Chrome or Firefox. It includes both terrain examples and runs without Node.js or a web server.
 
-![Silltrace running on Twin Basin at 5.8 m. Teal cells connect to the source on the left. The amber basin on the right lies below that level but remains isolated. A dashed route crosses a spill cell at the 6.719 m threshold.](docs/workbench.png)
+![Twin Basin before and after the spill. At 5.800 m the amber target basin is isolated, with 8,296 cells connected. At its 6.719 m threshold the basin turns teal, with 11,504 cells connected.](docs/twin-basin-comparison.png)
 
-1. Open the workbench and choose **Twin Basin**. At **5.800 m**, the amber area accounts for **2,714** low, isolated cells.
+1. Open the workbench, choose **Twin Basin**, and set **4 neighbors** and **5.800 m**. The inspector counts **2,714** low, isolated cells.
 2. Inspect the selected cell at **(144, 58)**. Its route crosses **(93, 55)** at the **6.719 m** threshold.
 3. Select **Set water to spill level**. The target connects, and the inspector reports **11,504** connected cells.
 
-<details>
-<summary>See the basin connect at 6.719 m</summary>
-
-![Silltrace after setting the Twin Basin water level to 6.719 m. The selected cell is now connected and teal covers most of the former amber basin. The inspector counts 11,504 connected cells.](docs/workbench-connected.png)
-
-</details>
+[Full workbench at 5.800 m](docs/workbench.png) · [Full workbench at 6.719 m](docs/workbench-connected.png)
 
 Silltrace gives GIS students, educators, and raster analysts a way to check why a cell is isolated, see whether diagonal connectivity changes the result, and export the exact thresholds and routes for further inspection.
 
@@ -61,18 +56,9 @@ Twin Basin is an original synthetic raster. Sherman Island is a public-domain U.
 
 At **2.000 m** on Sherman Island, the neighbor rule changes whether the selected cell connects. The same water level connects **9,562** cells with four neighbors and **23,415** with eight. With four neighbors, another **13,853** low cells remain isolated.
 
-<details>
-<summary>Compare the Sherman Island maps at 2.000 m</summary>
+![Sherman Island at 2.000 m under both neighbor rules. Four neighbors leave the target isolated and connect 9,562 cells. Eight neighbors let water cross diagonally and connect the target and 23,415 cells in total.](docs/sherman-comparison.png)
 
-**Four neighbors** · 9,562 connected cells
-
-![Four-neighbor Sherman Island workbench, with an isolated target and the complete route profile](docs/sherman-four.png)
-
-**Eight neighbors** · 23,415 connected cells
-
-![Eight-neighbor Sherman Island workbench, with a connected target and the complete route profile](docs/sherman-eight.png)
-
-</details>
+[Full workbench with four neighbors](docs/sherman-four.png) · [Full workbench with eight neighbors](docs/sherman-eight.png)
 
 ## Use your own grid
 
@@ -84,11 +70,17 @@ Choose **Import CSV** and provide an unquoted numeric matrix with no header. One
 NA,5,2
 ```
 
-The browser selects the first lowest valid cell as the initial source. Set additional sources with **Edit sources**. Coordinates are zero-based `(column, row)` from the top left. The inspector displays connection and elevation values with enough digits to recover the stored number, including scientific notation for very small values. The app keeps imports and per-terrain source, cell, water-level, and zoom settings in the current browser page. It uses the grid's own elevation units.
+Try the example above as a small spill exercise.
+
+1. Save the matrix as `example.csv` and choose **Import CSV**. The first lowest valid cell, **(0, 0)**, starts as the source.
+2. Select **4 neighbors**, enter **2** for the water level, and use **Go to cell** with column **2** and row **1**. The target is at elevation **0**, remains isolated, and first connects at **3**.
+3. Choose **Set water to spill level**. The target connects at **3** and the inspector identifies **(1, 1)** as the highest cell on the route. **Export route CSV** lists the cells in order. They are **(0, 0)**, **(0, 1)**, **(1, 1)**, and **(2, 1)**.
+
+Coordinates are zero-based `(column, row)` from the top left. Use **Edit sources** to change the source cells. The inspector shows stored elevations and connection levels, including scientific notation for very small values. The current browser page keeps per-terrain source, cell, water-level, and zoom settings. Custom grids use generic elevation units until an attached sidecar specifies a unit.
 
 For an affine GeoTIFF, convert an elevation band to a headerless matrix and request the optional `.grid.json` sidecar. Import the CSV, open **GIS metadata**, and attach the JSON. The status distinguishes a verified input checksum from dimensions-only validation. If checksum verification is unavailable, use the HTTPS workbench or the localhost preview. If the sidecar has a saved target, sources, water level, and adjacency, use **Restore scenario** to apply them. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
 
-**Export scenario ZIP** in **GIS metadata** captures the current results CSV and GIS JSON together. The files share a scenario ID, and the JSON names the CSV and records its checksum when Web Crypto is available. Join the results to projected cell centers by zero-based column and row. [Worked Sherman Island spatial join](data/README.md#place-sherman-island-results-on-a-map)
+**Export scenario ZIP** in **GIS metadata** captures the current results CSV and GIS JSON together. For an imported CSV or Sherman Island, select **Include original elevation CSV** before exporting to carry the input into a fresh session. Unzip the archive, import its `.elevation.csv` file, attach the `.grid.json` file, and select **Restore scenario**. The headed results CSV can be joined to projected cell centers by zero-based column and row. [Scenario archive and worked spatial join](data/README.md#reopen-a-scenario-archive)
 
 **Export CSV** writes a headed results table, with one row per cell and its elevation, connection level, current class, source flag, predecessor coordinates, water level, and neighbor rule. Import reads the headerless elevation matrix. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
 
@@ -111,7 +103,9 @@ console.log(summarize(solution, 2));
 // { connected: 1, isolated: 1, above: 1, missing: 0 }
 ```
 
-Input source and target indices are row-major (`row * width + column`). Use `createGrid(width, height, elevations)` with a numeric array, `Float32Array`, or `Float64Array`. Use `NaN` for a missing cell. The returned `levels` array uses `Infinity` for unreachable cells and `NaN` for missing cells. Treat result arrays as read-only. `trace` returns `null` for either case. When several routes attain the same threshold, source order and fixed neighbor order determine the returned witness.
+Input source and target indices are row-major (`row * width + column`). Use `createGrid(width, height, elevations)` with a numeric array, `Float32Array`, or `Float64Array`. Use `NaN` for a missing cell. The returned `levels` array uses `Infinity` for unreachable cells and `NaN` for missing cells. Treat result arrays as read-only. `trace` returns `null` for either case.
+
+The queue first expands the cell with the lowest connection level. For equal queue priorities, entries are expanded in insertion order, which comes from the source order and the fixed neighbor order. On `1,5,0` with both endpoints seeded, either source can reach the middle cell at level 5. The endpoint at elevation 0 is expanded first under either source order, so its route is returned.
 
 ## Method and validation
 

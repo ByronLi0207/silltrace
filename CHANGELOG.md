@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### R6 review fixes
+
+- Replace a custom raster only after the current import has parsed and solved successfully. Skip local fallback for stale requests.
+- Optionally include the byte-identical elevation CSV in the scenario ZIP and restore the archived scenario in a fresh session.
+- Count coverage from sorted elevations and thresholds, page the active source list, and draw only source markers near the viewport. Exercise slider dragging, cell selection, and dense source scenarios at the raster limit.
+- Add compact terrain comparisons, a small custom-grid walkthrough, and tests for all four README result rows. Clarify queue ties and GeoTIFF conversion limits.
+
 ### R5 review fixes
 
 - Show the water-level class of unreachable cells alongside their missing route, using the same classification as the results CSV.

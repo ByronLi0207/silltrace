@@ -26,10 +26,33 @@ test('the demo exports each preset and neighbor rule and records the Sherman Isl
     }
   }
 
-  const { sherman } = JSON.parse(readFileSync(join(checkout, '.artifacts/summary.json'), 'utf8'));
+  const summary = JSON.parse(readFileSync(join(checkout, '.artifacts/summary.json'), 'utf8'));
+  const { basin, sherman } = summary;
   assert.equal(sherman.comparisonLevel, 2);
   assert.deepEqual(sherman.cases[4].countsAtComparisonLevel, { connected: 9562, isolated: 13853, above: 585, missing: 0 });
   assert.deepEqual(sherman.cases[8].countsAtComparisonLevel, { connected: 23415, isolated: 0, above: 585, missing: 0 });
   assert.match(stdout, /At 2\.000 m: 9562 connected, 13853 low and isolated/);
   assert.match(stdout, /At 2\.000 m: 23415 connected, 0 low and isolated/);
+
+  const spotlight = basin.cases[4];
+  assert.deepEqual(basin.target, [144, 58]);
+  assert.deepEqual(spotlight.bottleneck, [93, 55]);
+  assert.equal(basin.initialLevel, 5.8);
+  assert.equal(spotlight.threshold, 6.719);
+  assert.equal(spotlight.countsAtInitialLevel.isolated, 2_714);
+  assert.equal(spotlight.countsAtThreshold.connected, 11_504);
+
+  const formatCount = new Intl.NumberFormat('en-US').format;
+  const expectedRows = Object.values(summary).flatMap((preset) => [4, 8].map((neighbors) => {
+    const { threshold, countsAtInitialLevel } = preset.cases[neighbors];
+    const values = [
+      preset.name, neighbors, `${preset.initialLevel.toFixed(3)} ${preset.units}`,
+      formatCount(countsAtInitialLevel.connected), formatCount(countsAtInitialLevel.isolated),
+      `${threshold.toFixed(3)} ${preset.units}`,
+    ];
+    return '| ' + values.join(' | ') + ' |';
+  }));
+  const readmeRows = readFileSync(join(root, 'README.md'), 'utf8').split('\n')
+    .filter((line) => /^\| (Twin Basin|Sherman Island) \| [48] \|/.test(line));
+  assert.deepEqual(readmeRows, expectedRows);
 });
