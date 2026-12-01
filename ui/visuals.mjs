@@ -432,6 +432,7 @@ export function drawRoute(canvas, state) {
   context.setLineDash([]);
   plotSeries(context, profile.samples, x, y, PLOT_COLORS.light, 1.65);
   circle(context, x(profile.spillStep), y(route.level), 4, PLOT_COLORS.amber, '#16242a');
+  return { minimum: profile.min, spillStep: profile.spillStep };
 }
 
 function lowerOrEqual(sorted, value) {
@@ -445,7 +446,7 @@ function lowerOrEqual(sorted, value) {
   return low;
 }
 
-export function drawCoverage(canvas, state) {
+export function drawCoverage(canvas, state, includeSummary = false) {
   const view = contextFor(canvas);
   const { context, width } = view;
   const { elevationOrder, arrivalOrder, level, levelBounds } = state;
@@ -490,4 +491,13 @@ export function drawCoverage(canvas, state) {
   const [low, connected] = fractions(level);
   circle(context, x(level), y(low), 3.4, PLOT_COLORS.amber);
   circle(context, x(level), y(connected), 3.4, PLOT_COLORS.teal);
+
+  if (includeSummary) {
+    const levels = [...new Set([min, min + (max - min) * 0.5, level, max])].sort((a, b) => a - b);
+    return levels.map((z) => {
+      const connectedCount = lowerOrEqual(arrivalOrder, z);
+      const isolatedCount = lowerOrEqual(elevationOrder, z) - connectedCount;
+      return [z, connectedCount, isolatedCount];
+    });
+  }
 }

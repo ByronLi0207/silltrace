@@ -1,8 +1,9 @@
 import { MAX_CSV_BYTES, parseGrid, solve, summarize, trace } from '../src/core.mjs';
-import { connectionCsv } from '../src/export.mjs';
+import { connectionCsv, routeCsv } from '../src/export.mjs';
 import { PRESETS, resolvePreset } from '../src/presets.mjs';
 import { MAX_METADATA_BYTES, buildRasterMetadata, parseRasterMetadata, sha256Hex } from '../src/raster-metadata.mjs';
 import { createMapRenderer, drawCoverage, drawRoute, format, mapCellAt } from './visuals.mjs';
+import { createTerrainWorker, TerrainWorkerUnavailableError } from '../src/worker-client.mjs';
 
 const $ = (id) => document.getElementById(id);
 const map = $('terrain-map');
@@ -17,6 +18,8 @@ const rowInput = $('cell-row');
 const zoomIn = $('zoom-in');
 const zoomOut = $('zoom-out');
 const maxZoom = 16;
+const workerCellThreshold = 50_000;
+const workerByteThreshold = 100_000;
 
 const state = { neighbors: 4, layer: 'connected', sourceMode: false };
 const savedViews = new Map();
@@ -27,6 +30,10 @@ let pendingPaint = 0;
 let dataRequest = 0;
 let metadataRequest = 0;
 let pendingSherman;
+let terrainWorker;
+let analysisRequest = 0;
+let calculating = false;
+let exporting = false;
 
 function message(text = '', isError = false) {
   const notice = $('notice');
@@ -72,15 +79,88 @@ function bounds() {
   const low = Math.min(grid.min, level);
   const high = Math.max(grid.max, level);
   if (low !== high) return [low, high];
-  if (low >= 1e9) return [low - 1, high];
-  if (high <= -1e9) return [low, high + 1];
-  return [low - 1, high + 1];
+  return [Math.max(Number(levelNumber.min), low - 1), Math.min(Number(levelNumber.max), high + 1)];
 }
 
-function recompute() {
-  state.result = solve(state.grid, state.sources, state.neighbors);
+function solveLocally(grid, sources, neighbors) {
+  const result = solve(grid, sources, neighbors);
+  return { result, arrivalOrder: result.levels.filter(Number.isFinite).sort() };
+}
+
+function setSolution({ result, arrivalOrder }) {
+  state.result = result;
   state.route = trace(state.result, state.target);
-  state.arrivalOrder = state.result.levels.filter(Number.isFinite).sort();
+  state.arrivalOrder = arrivalOrder;
+}
+
+function workerFor(size, threshold) {
+  if (size < threshold) return null;
+  if (terrainWorker === undefined) terrainWorker = createTerrainWorker();
+  return terrainWorker;
+}
+
+async function withWorker(worker, operation, fallback) {
+  try {
+    return await operation(worker);
+  } catch (error) {
+    if (!(error instanceof TerrainWorkerUnavailableError)) throw error;
+    if (worker === terrainWorker) terrainWorker = null;
+    worker.close();
+    return fallback();
+  }
+}
+
+function updateExportControls() {
+  $('export-button').disabled = calculating || exporting;
+  $('export-route-button').disabled = !state.route || calculating || exporting;
+}
+
+function setCalculating(active) {
+  calculating = active;
+  $('analysis-status').hidden = !active;
+  $('source-mode').disabled = active;
+  $('restore-scenario-button').disabled = active;
+  document.querySelectorAll('input[name="neighbors"]').forEach((choice) => { choice.disabled = active; });
+  updateExportControls();
+}
+
+function beginDatasetRequest() {
+  analysisRequest++;
+  setCalculating(false);
+  return ++dataRequest;
+}
+
+async function updateScenario(changes, status = '') {
+  const request = ++analysisRequest;
+  const { grid } = state;
+  const sources = changes.sources ?? state.sources;
+  const neighbors = changes.neighbors ?? state.neighbors;
+  const worker = workerFor(grid.elevations.length, workerCellThreshold);
+  const solveHere = () => solveLocally(grid, sources, neighbors);
+  if (worker) setCalculating(true);
+  try {
+    const solution = worker
+      ? await withWorker(worker, (api) => api.solve(grid, sources, neighbors), solveHere)
+      : solveHere();
+    if (request !== analysisRequest) return;
+    if (changes.sources) setSources(sources);
+    if (changes.target !== undefined) state.target = changes.target;
+    state.neighbors = neighbors;
+    document.querySelector(`input[name="neighbors"][value="${neighbors}"]`).checked = true;
+    if (changes.level !== undefined) {
+      state.level = changes.level;
+      state.levelBounds = bounds();
+      updateLevelInputs();
+    }
+    updateCoordinateInputs();
+    setSolution(solution);
+    message(status);
+    requestPaint();
+  } catch (error) {
+    if (request === analysisRequest) message(error.message, true);
+  } finally {
+    if (request === analysisRequest) setCalculating(false);
+  }
 }
 
 function setLayer(layer) {
@@ -90,7 +170,7 @@ function setLayer(layer) {
   $('isolated-legend').hidden = elevationOnly;
 }
 
-function setDataset({ grid, source, target, level }, { id, units, caption }) {
+function setDataset({ grid, source, target, level, elevationOrder }, { id, units, caption }, solution) {
   if (state.dataset) {
     savedViews.set(state.dataset, {
       grid: state.grid, sources: state.sources, target: state.target, level: state.level, zoom: state.zoom,
@@ -106,7 +186,7 @@ function setDataset({ grid, source, target, level }, { id, units, caption }) {
   state.zoom = view?.zoom ?? 1;
   state.defaultUnits = units;
   state.dataset = id;
-  state.elevationOrder = grid.elevations.filter(Number.isFinite).sort();
+  state.elevationOrder = elevationOrder ?? grid.elevations.filter(Number.isFinite).sort();
   state.levelBounds = bounds();
   state.sourceMode = false;
   setLayer('connected');
@@ -125,8 +205,32 @@ function setDataset({ grid, source, target, level }, { id, units, caption }) {
   updateZoomInputs();
   updateMetadataStatus();
   updateLevelInputs();
-  recompute();
+  setSolution(solution ?? solveLocally(grid, state.sources, state.neighbors));
   requestPaint();
+}
+
+async function showDataset(data, metadata, request) {
+  analysisRequest++;
+  const { grid, source } = data;
+  const worker = workerFor(grid.elevations.length, workerCellThreshold);
+  let solution;
+  if (worker) {
+    const saved = savedViews.get(metadata.id);
+    const sources = grid === state.grid ? state.sources : saved?.grid === grid ? saved.sources : [source];
+    const neighbors = state.neighbors;
+    setCalculating(true);
+    try {
+      solution = await withWorker(worker, (api) => api.solve(grid, sources, neighbors),
+        () => solveLocally(grid, sources, neighbors));
+    } finally {
+      if (request === dataRequest) setCalculating(false);
+    }
+  } else {
+    setCalculating(false);
+  }
+  if (request !== dataRequest) return false;
+  setDataset(data, metadata, solution);
+  return true;
 }
 
 function updateLevelInputs() {
@@ -215,6 +319,7 @@ function renderInspector() {
   }
 
   jumpButton.disabled = !route || level === route.level;
+  updateExportControls();
   const z = grid.elevations[target];
   $('cell-elevation').textContent = Number.isFinite(z) ? `${z} ${units}` : '—';
   $('route-detail').textContent = route ? `(${coordinates(route.bottleneck)})` : '—';
@@ -244,10 +349,30 @@ function requestPaint() {
     pendingPaint = 0;
     renderInspector();
     renderMap(state);
-    drawRoute($('profile-chart'), state);
-    drawCoverage($('coverage-chart'), state);
+    const routeSummary = drawRoute($('profile-chart'), state);
+    const coverageSummary = drawCoverage($('coverage-chart'), state, $('coverage-readout').open);
+    if ($('route-readout').open) {
+      const { grid, route, units } = state;
+      const source = route?.cells[0];
+      $('route-summary').textContent = routeSummary
+        ? `The route starts at (${coordinates(source)}) at ${grid.elevations[source]} ${units}. It reaches a low of ${routeSummary.minimum} ${units} and a high of ${route.level} ${units} at step ${routeSummary.spillStep}, cell (${coordinates(route.bottleneck)}). Steps begin at 0.`
+        : 'No route to this cell.';
+    }
+    if (coverageSummary) {
+      const rows = coverageSummary.map(([level, connected, isolated]) => {
+        const row = document.createElement('tr');
+        for (const value of [`${level} ${state.units}`, format(connected), format(isolated)]) {
+          row.insertCell().textContent = value;
+        }
+        return row;
+      });
+      $('coverage-summary').replaceChildren(...rows);
+    }
   });
 }
+
+$('route-readout').addEventListener('toggle', requestPaint);
+$('coverage-readout').addEventListener('toggle', requestPaint);
 
 function applyTool(index) {
   if (!state.sourceMode) {
@@ -255,6 +380,7 @@ function applyTool(index) {
     setTarget(index);
     return;
   }
+  if (calculating) return;
   if (Number.isNaN(state.grid.elevations[index])) {
     message('A source needs a cell with an elevation.', true);
     return;
@@ -264,10 +390,9 @@ function applyTool(index) {
     message('Keep at least one source. Add another source before removing this one.', true);
     return;
   }
-  setSources(removing ? state.sources.filter((source) => source !== index) : [...state.sources, index]);
-  message(`Source ${removing ? 'removed from' : 'added at'} (${coordinates(index)}). ${state.sources.length} active ${state.sources.length === 1 ? 'source' : 'sources'}.`);
-  recompute();
-  requestPaint();
+  const sources = removing ? state.sources.filter((source) => source !== index) : [...state.sources, index];
+  updateScenario({ sources },
+    `Source ${removing ? 'removed from' : 'added at'} (${coordinates(index)}). ${sources.length} active ${sources.length === 1 ? 'source' : 'sources'}.`);
 }
 
 map.addEventListener('click', (event) => {
@@ -313,9 +438,9 @@ $('source-mode').addEventListener('click', (event) => {
 
 document.querySelectorAll('input[name="neighbors"]').forEach((choice) => {
   choice.addEventListener('change', () => {
-    state.neighbors = Number(choice.value);
-    recompute();
-    requestPaint();
+    if (calculating) return;
+    document.querySelector(`input[name="neighbors"][value="${state.neighbors}"]`).checked = true;
+    updateScenario({ neighbors: Number(choice.value) });
   });
 });
 
@@ -370,13 +495,13 @@ async function loadShermanIsland() {
 
 terrainSelect.addEventListener('change', async () => {
   const id = terrainSelect.value;
-  const request = ++dataRequest;
+  const request = beginDatasetRequest();
   message();
-  if (id === 'custom') {
-    setDataset(state.custom.data, state.custom.metadata);
-    return;
-  }
   try {
+    if (id === 'custom') {
+      await showDataset(state.custom.data, state.custom.metadata, request);
+      return;
+    }
     if (!presetData.has(id)) {
       message('Loading the bundled Sherman Island raster…');
       pendingSherman ??= loadShermanIsland().then((data) => presetData.set(id, data)).finally(() => {
@@ -385,8 +510,7 @@ terrainSelect.addEventListener('change', async () => {
       await pendingSherman;
     }
     if (request !== dataRequest) return;
-    setDataset(presetData.get(id), { id, ...PRESETS[id] });
-    message();
+    if (await showDataset(presetData.get(id), { id, ...PRESETS[id] }, request)) message();
   } catch (error) {
     if (request !== dataRequest) return;
     terrainSelect.value = state.dataset;
@@ -399,26 +523,32 @@ fileInput.addEventListener('change', async () => {
   const file = fileInput.files[0];
   fileInput.value = '';
   if (!file) return;
-  const request = ++dataRequest;
+  const request = beginDatasetRequest();
   try {
     if (file.size > MAX_CSV_BYTES) throw new Error('The terrain CSV exceeds the 8 MiB limit.');
     const bytes = await file.arrayBuffer();
     if (request !== dataRequest) return;
-    const grid = parseGrid(new TextDecoder().decode(bytes));
+    const csv = new TextDecoder().decode(bytes);
+    const parser = workerFor(file.size, workerByteThreshold);
+    const { grid, elevationOrder } = parser
+      ? await withWorker(parser, (api) => api.parseGrid(csv), () => ({ grid: parseGrid(csv) }))
+      : { grid: parseGrid(csv) };
+    if (request !== dataRequest) return;
     rememberCsvDigest(grid, bytes);
     const source = grid.elevations.indexOf(grid.min);
     const center = Math.floor(grid.height / 2) * grid.width + Math.floor(grid.width / 2);
     const target = Number.isFinite(grid.elevations[center]) ? center : source;
     const level = grid.min + (grid.max - grid.min) / 3;
     state.custom = {
-      data: { grid, source, target, level },
+      data: { grid, source, target, level, elevationOrder },
       metadata: { id: 'custom', units: 'units', caption: 'Local raster' },
     };
     const option = $('custom-option');
     option.hidden = false;
     option.disabled = false;
-    setDataset(state.custom.data, state.custom.metadata);
-    message(`Loaded ${file.name} locally. Edit sources to move the initial source.`);
+    if (await showDataset(state.custom.data, state.custom.metadata, request)) {
+      message(`Loaded ${file.name} locally. Edit sources to move the initial source.`);
+    }
   } catch (error) {
     if (request === dataRequest) {
       terrainSelect.value = state.dataset;
@@ -437,9 +567,28 @@ function downloadFile(contents, type, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-$('export-button').addEventListener('click', () => {
-  downloadFile(connectionCsv(state.result, state.level), 'text/csv;charset=utf-8', `silltrace-${state.dataset}.csv`);
-});
+async function exportCsv(selectedRoute) {
+  if (calculating || exporting || (selectedRoute && !state.route)) return;
+  const { grid, result, route, level, dataset } = state;
+  const worker = workerFor(grid.elevations.length, workerCellThreshold);
+  const encode = () => selectedRoute ? routeCsv(grid, route) : connectionCsv(result, level);
+  exporting = true;
+  updateExportControls();
+  try {
+    const contents = worker ? await withWorker(worker,
+      (api) => selectedRoute ? api.routeCsv(grid, route) : api.connectionCsv(result, level), encode) : encode();
+    const suffix = selectedRoute ? '-route' : '';
+    downloadFile(contents, 'text/csv;charset=utf-8', `silltrace-${dataset}${suffix}.csv`);
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    exporting = false;
+    updateExportControls();
+  }
+}
+
+$('export-button').addEventListener('click', () => exportCsv(false));
+$('export-route-button').addEventListener('click', () => exportCsv(true));
 
 const metadataInput = $('metadata-input');
 $('import-metadata-button').addEventListener('click', () => metadataInput.click());
@@ -469,20 +618,11 @@ metadataInput.addEventListener('change', async () => {
 $('restore-scenario-button').addEventListener('click', () => {
   const { grid } = state;
   const selection = rasterSidecars.get(grid)?.selection;
-  if (!selection) return;
+  if (!selection || calculating) return;
   const { target, sources, waterLevel, neighbors } = selection;
   const index = ([column, row]) => row * grid.width + column;
-  state.target = index(target);
-  setSources(sources.map(index));
-  state.level = waterLevel;
-  state.levelBounds = bounds();
-  state.neighbors = neighbors;
-  document.querySelector(`input[name="neighbors"][value="${neighbors}"]`).checked = true;
-  updateCoordinateInputs();
-  updateLevelInputs();
-  recompute();
-  message('Scenario restored from GIS metadata.');
-  requestPaint();
+  updateScenario({ target: index(target), sources: sources.map(index), level: waterLevel, neighbors },
+    'Scenario restored from GIS metadata.');
 });
 
 $('export-metadata-button').addEventListener('click', async () => {

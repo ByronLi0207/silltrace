@@ -31,7 +31,7 @@ jobs:
       - run: npm run demo
       - run: npm run bundle -- --check
       - run: npm run build
-      - run: npm run audit
+      - run: npm run audit -- --dist
 
   browser:
     # Use the x64 runner image, which includes stable Google Chrome.
@@ -71,3 +71,29 @@ jobs:
       - run: npm --prefix tools/browser ci --no-audit --no-fund --ignore-scripts
       - run: npm --prefix tools/browser exec -- playwright-core install firefox
       - run: npm --prefix tools/browser test
+
+  terrain-python:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      UV_PYTHON_INSTALL_DIR: .artifacts/uv-python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.11.26"
+          checksum: befa1a59c91e96eb601b0fd9a97c03dd666f17baba644b2b4db9c59a767e387e
+          enable-cache: true
+          cache-local-path: .artifacts/uv-cache
+          cache-dependency-glob: .github/workflows/ci.yml
+      - name: Install converter test dependencies
+        run: |
+          uv venv --python 3.13 .artifacts/terrain-python
+          uv pip install --python .artifacts/terrain-python/bin/python --only-binary :all: Pillow==11.3.0 rasterio==1.4.4 numpy==2.2.6
+      - name: Replay the bundled TIFF and test GeoTIFF conversion
+        run: |
+          .artifacts/terrain-python/bin/python -B scripts/fetch_sherman_island.py
+          cmp data/sherman-island.csv .artifacts/sherman-island-replay.csv
+          .artifacts/terrain-python/bin/python -B test/geotiff_converter_test.py

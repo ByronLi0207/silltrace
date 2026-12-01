@@ -163,8 +163,17 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
     };
   });
 
-  async function open(address) {
+  async function open(address, { disableWorker = false } = {}) {
     const page = await context.newPage();
+    await page.addInitScript((disableWorker) => {
+      if (disableWorker) window.Worker = undefined;
+      window.longTasks = [];
+      if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+        new PerformanceObserver((list) => window.longTasks.push(...list.getEntries().map((entry) => ({
+          start: entry.startTime, duration: entry.duration,
+        })))).observe({ type: 'longtask', buffered: true });
+      }
+    }, disableWorker);
     const errors = [];
     const requests = [];
     page.setDefaultTimeout(8_000);
@@ -188,9 +197,9 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
     return { page, errors, requests };
   }
 
-  async function scenario(name, run, address = url) {
+  async function scenario(name, run, address = url, options) {
     await t.test(name, async () => {
-      const { page, errors, requests } = await open(address);
+      const { page, errors, requests } = await open(address, options);
       try {
         await run(page);
         assert.deepEqual(errors, [], 'unexpected page or request errors');
@@ -351,6 +360,41 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       }
     });
 
+    await scenario('constant grids keep the slider within both supported elevation limits', async (page) => {
+      for (const value of [999999999.5, -999999999.5]) {
+        await importCsv(page, 'constant.csv', String(value) + '\n');
+        const slider = page.locator('#level-slider');
+        const number = page.locator('#level-number');
+        for (const key of ['Home', 'End']) {
+          await slider.press(key);
+          const level = Number(await number.inputValue());
+          assert.ok(level >= -1e9 && level <= 1e9, 'slider sent an out-of-range level');
+          assert.equal(await number.evaluate((input) => input.validity.valid), true);
+        }
+        assert.equal(Number(await slider.getAttribute(value > 0 ? 'max' : 'min')), value > 0 ? 1e9 : -1e9);
+      }
+    });
+
+    await scenario('route and coverage summaries expose chart data and the selected route exports in order', async (page) => {
+      await page.locator('#route-readout summary').press('Enter');
+      await expectText(page, '#route-summary', 'a high of 6.719 m');
+      await expectText(page, '#route-summary', 'cell (93, 55)');
+      await page.locator('#coverage-readout summary').press('Enter');
+      await expectText(page, '#coverage-summary', '2,714');
+      const visibleRow = page.locator('#coverage-summary tr').filter({ hasText: '5.8 m' });
+      assert.deepEqual(await visibleRow.locator('td').allTextContents(), ['5.8 m', '8,296', '2,714']);
+      const downloading = page.waitForEvent('download');
+      await page.locator('#export-route-button').click();
+      const download = await downloading;
+      assert.equal(download.suggestedFilename(), 'silltrace-basin-route.csv');
+      const [header, ...rows] = (await readFile(await download.path(), 'utf8')).trimEnd().split('\n');
+      assert.equal(header, 'step,column,row,elevation,source,target,spill_point');
+      assert.equal(rows.length, 166);
+      assert.match(rows[0], /^0,20,55,[^,]+,1,0,0$/);
+      assert.match(rows.at(-1), /^165,144,58,[^,]+,0,1,0$/);
+      assert.deepEqual(rows.filter((row) => row.endsWith(',1')), [rows.find((row) => /,93,55,6\.719,0,0,1$/.test(row))]);
+    });
+
     await scenario('subnormal terrain retains distinct labels and visible connected water', async (page) => {
       await importCsv(page, 'subnormal.csv', '0,5e-324\n');
       await expectText(page, '#level-max', '5e-324 units');
@@ -409,7 +453,87 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await page.locator('#terrain-select').selectOption('sherman');
       await expectText(page, '#threshold-value', '2.254 m');
       await expectText(page, '#metadata-status', 'EPSG:3857');
-    }, pathToFileURL(join(root, 'dist', 'silltrace.html')).href);
+    }, pathToFileURL(join(root, 'docs', 'silltrace.html')).href);
+
+    const denseGrid = Array.from({ length: 500 }, (_, row) => (
+      Array.from({ length: 500 }, (_, column) => (257 * column + 337 * row) % 991).join(',')
+    )).join('\n') + '\n';
+    let workerCsvHash;
+    async function exerciseMaximumGrid(page, expectedWorker) {
+      const workers = [];
+      page.on('worker', (worker) => workers.push(worker.url()));
+      async function measure(phase, task) {
+        const start = await page.evaluate(() => performance.now());
+        const result = await task();
+        const timing = await page.evaluate(async (start) => {
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const durations = window.longTasks.filter((entry) => entry.start >= start).map((entry) => Math.round(entry.duration));
+          return { milliseconds: Math.round(performance.now() - start), longTasks: durations };
+        }, start);
+        if (process.env.SILLTRACE_BENCHMARK === '1') {
+          console.log(`250,000 cells | ${expectedWorker ? 'worker' : 'main thread'} | ${phase} | ${timing.milliseconds} ms | long tasks: ${timing.longTasks.join(', ') || 'none'}`);
+        }
+        return result;
+      }
+      await measure('import and solve', async () => {
+        await importCsv(page, 'benchmark.csv', denseGrid);
+        await expectText(page, '#grid-size', '500 × 500 cells');
+        await expectText(page, '#cell-coordinates', '(250, 250)');
+      });
+      assert.equal(workers.some((worker) => worker.endsWith('/src/terrain-worker.mjs')), expectedWorker);
+      await measure('change adjacency', async () => {
+        await page.locator('label:has(input[name="neighbors"][value="8"])').click();
+        await page.locator('input[name="neighbors"][value="8"]:checked').waitFor({ state: 'attached' });
+      });
+      const download = await measure('export CSV', async () => {
+        const downloading = page.waitForEvent('download');
+        await page.locator('#export-button').click();
+        return downloading;
+      });
+      const bytes = await readFile(await download.path());
+      assert.equal(bytes.reduce((lines, byte) => lines + Number(byte === 10), 0), 250_001);
+      assert.equal(bytes.subarray(0, 256).toString().split('\n')[1].split(',').at(-1), '8');
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      if (!expectedWorker) {
+        assert.equal(hash, workerCsvHash, 'worker and main-thread CSV results differ');
+        return;
+      }
+      workerCsvHash = hash;
+
+      await page.evaluate(() => {
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.operation === 'solve' && !window.releaseHeldSolve) {
+            const onResult = (event) => {
+              if (event.data.id !== message.id) return;
+              this.removeEventListener('message', onResult);
+              window.heldSolveDelivered = true;
+            };
+            this.addEventListener('message', onResult);
+            window.releaseHeldSolve = () => send.call(this, message, ...args);
+            return;
+          }
+          return send.call(this, message, ...args);
+        };
+      });
+      await page.locator('label:has(input[name="neighbors"][value="4"])').click();
+      await page.waitForFunction(() => typeof window.releaseHeldSolve === 'function');
+      await page.locator('#terrain-select').selectOption('sherman');
+      await expectText(page, '#threshold-value', '1.911 m');
+      await page.evaluate(() => window.releaseHeldSolve());
+      await page.waitForFunction(() => window.heldSolveDelivered === true);
+      await expectText(page, '#grid-size', '200 × 120 cells');
+      await expectText(page, '#threshold-value', '1.911 m');
+    }
+
+    await scenario('the 250,000-cell terrain uses a worker for import, solve, and export', (page) => (
+      exerciseMaximumGrid(page, true)
+    ));
+    if (process.env.SILLTRACE_BENCHMARK === '1') {
+      await scenario('the 250,000-cell synchronous benchmark produces identical output', (page) => (
+        exerciseMaximumGrid(page, false)
+      ), url, { disableWorker: true });
+    }
   } finally {
     await context.close();
   }

@@ -34,6 +34,7 @@
       </div>
     </section>
     <p id="notice" class="notice" role="status" hidden></p>
+    <p id="analysis-status" class="notice" role="status" hidden>Calculating connectivity…</p>
 
     <div class="workspace">
       <section class="panel map-panel" aria-label="Terrain map and water level">
@@ -142,6 +143,13 @@
           <div class="chart-head"><h2 id="profile-title">Route elevation</h2><span id="route-count"></span></div>
           <canvas id="profile-chart" role="img" aria-label="Elevation by step along the selected route"></canvas>
           <p id="profile-note" class="chart-note"></p>
+          <div class="chart-tools">
+            <details id="route-readout" class="chart-readout">
+              <summary>Route summary</summary>
+              <p id="route-summary"></p>
+            </details>
+            <button id="export-route-button" class="button text" type="button">Export route CSV <span aria-hidden="true">↓</span></button>
+          </div>
         </section>
       </div>
     </div>
@@ -151,6 +159,13 @@
         <div class="chart-head"><h2 id="curve-title">Reach by water level</h2><span id="valid-count"></span></div>
         <canvas id="coverage-chart" role="img" aria-label="Connected and low-lying cell shares by water level"></canvas>
         <p class="chart-note">Amber shows all cells at or below the level. Teal counts only cells linked to a source.</p>
+        <details id="coverage-readout" class="chart-readout">
+          <summary>Coverage by level</summary>
+          <table aria-label="Coverage at selected water levels">
+            <thead><tr><th scope="col">Water level</th><th scope="col">Connected</th><th scope="col">Low, isolated</th></tr></thead>
+            <tbody id="coverage-summary"></tbody>
+          </table>
+        </details>
       </section>
     </div>
 
