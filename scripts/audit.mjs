@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, join, posix, sep } from 'node:path';
 import { parseArgs } from 'node:util';
+import { ImageMetadataError, imageMetadataFormat, scanImageMetadata } from './audit-metadata.mjs';
 
 const root = realpathSync(dirname(import.meta.dirname));
 const { values } = parseArgs({ options: { dist: { type: 'boolean' } } });
@@ -25,9 +26,10 @@ const privateTerms = [...new Set((process.env.SILLTRACE_PRIVATE_TERMS ?? '')
 const categories = ['CJK', 'Private path', 'Email', 'Private term', 'Credential signature'];
 const totals = categories.map(() => 0);
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const scannedBlobs = new Set();
+const blobs = new Map();
 const scannedPaths = new Set();
 let binaryEntries = 0;
+let imageEntries = 0;
 let invalidEntries = 0;
 
 function git(...args) {
@@ -42,10 +44,16 @@ function gitRecords(...args) {
   return git(...args).toString('utf8').split('\0').filter(Boolean);
 }
 
+function countMatches(text, pattern) {
+  let count = 0;
+  for (const _ of text.matchAll(pattern)) count += 1;
+  return count;
+}
+
 function countPrivateTerm(text, term) {
   if (/^[a-z]{1,3}$/.test(term)) {
     const acronym = new RegExp('(?<![\\p{L}\\p{N}])' + term + '(?![\\p{L}\\p{N}])', 'gu');
-    return Array.from(text.matchAll(acronym)).length;
+    return countMatches(text, acronym);
   }
   let matches = 0;
   for (let start = text.indexOf(term); start !== -1; start = text.indexOf(term, start + term.length)) {
@@ -62,19 +70,21 @@ function countEmails(text, commit) {
       allowedStarts.add(match.indices[1][0]);
     }
   }
-  return Array.from(text.matchAll(email)).filter((match) => (
-    match[0].toLowerCase() !== allowedEmail && !allowedStarts.has(match.index)
-  )).length;
+  let count = 0;
+  for (const match of text.matchAll(email)) {
+    if (match[0].toLowerCase() !== allowedEmail && !allowedStarts.has(match.index)) count += 1;
+  }
+  return count;
 }
 
 function scan(text, location, commit = false) {
   const lower = text.toLowerCase();
   const counts = [
-    Array.from(text.matchAll(cjk)).length,
-    Array.from(text.matchAll(homePath)).length,
+    countMatches(text, cjk),
+    countMatches(text, homePath),
     countEmails(text, commit),
     privateTerms.reduce((total, term) => total + countPrivateTerm(lower, term), 0),
-    credentialSignatures.reduce((total, pattern) => total + Array.from(text.matchAll(pattern)).length, 0),
+    credentialSignatures.reduce((total, pattern) => total + countMatches(text, pattern), 0),
   ];
   counts.forEach((count, index) => {
     totals[index] += count;
@@ -87,7 +97,19 @@ function invalid(message) {
   console.log(message);
 }
 
-function scanBytes(bytes, location, commit = false, textRequired = false) {
+function scanBytes(bytes, location, { commit = false, textRequired = false, html = false } = {}) {
+  const format = imageMetadataFormat(bytes);
+  if (format) {
+    if (textRequired) invalid('Expected UTF-8 text at ' + location);
+    try {
+      scanImageMetadata(bytes, format, (text) => scan(text, location + ' ' + format + ' metadata'));
+      imageEntries += 1;
+    } catch (error) {
+      if (!(error instanceof ImageMetadataError)) throw error;
+      invalid('Cannot inspect ' + format + ' metadata at ' + location + ': ' + error.message);
+    }
+    return;
+  }
   let text;
   try {
     if (!bytes.includes(0)) text = decoder.decode(bytes);
@@ -99,8 +121,13 @@ function scanBytes(bytes, location, commit = false, textRequired = false) {
     if (textRequired) invalid('Expected UTF-8 text at ' + location);
   } else {
     scan(text, location, commit);
+    if (html) {
+      // The standalone workbench embeds its modules and data guide as base64 data URLs.
+      for (const [, base64] of text.matchAll(/data:text\/(?:javascript|plain);base64,([a-z0-9+/]+=*)/gi)) {
+        scanBytes(Buffer.from(base64, 'base64'), location + ' embedded text', { textRequired: true });
+      }
+    }
   }
-  return text;
 }
 
 function scanPath(path) {
@@ -110,10 +137,13 @@ function scanPath(path) {
   scan(path, 'repository path #' + scannedPaths.size);
 }
 
-function scanBlob(oid) {
-  if (scannedBlobs.has(oid)) return;
-  scannedBlobs.add(oid);
-  scanBytes(git('cat-file', 'blob', oid), 'Git blob ' + oid.slice(0, 12));
+function isHtml(path) {
+  return /\.html?$/i.test(path);
+}
+
+function recordBlob(oid, path) {
+  // A blob can have several filenames across the index and reachable trees.
+  blobs.set(oid, blobs.get(oid) || isHtml(path));
 }
 
 async function scanPublishedArtifacts() {
@@ -161,12 +191,7 @@ async function scanPublishedArtifacts() {
       const bytes = readFileSync(join(output, path));
       const original = source === null ? Buffer.alloc(0) : readFileSync(publishSource(source));
       if (!bytes.equals(original)) invalid('Published artifact does not match its source: ' + path);
-      const text = scanBytes(bytes, location, false, !path.endsWith('.tif'));
-      if (path === 'silltrace.html' && text !== undefined) {
-        for (const [, base64] of text.matchAll(/data:text\/(?:javascript|plain);base64,([a-z0-9+/]+=*)/gi)) {
-          scanBytes(Buffer.from(base64, 'base64'), location + ' embedded text', false, true);
-        }
-      }
+      scanBytes(bytes, location, { textRequired: !path.endsWith('.tif'), html: isHtml(path) });
     }
   }
   visit('');
@@ -184,7 +209,7 @@ for (const [index, path] of paths.entries()) {
     if (metadata.isSymbolicLink()) {
       scan(readlinkSync(absolute), location);
     } else if (metadata.isFile() && realpathSync(absolute).startsWith(root + sep)) {
-      scanBytes(readFileSync(absolute), location);
+      scanBytes(readFileSync(absolute), location, { html: isHtml(path) });
     } else {
       invalid('Unexpected file type or repository-external path at ' + location);
     }
@@ -195,8 +220,9 @@ for (const [index, path] of paths.entries()) {
 }
 
 for (const entry of gitRecords('ls-files', '--stage', '-z')) {
-  const [mode, oid] = entry.split('\t', 1)[0].split(' ');
-  if (mode !== '160000') scanBlob(oid);
+  const separator = entry.indexOf('\t');
+  const [mode, oid] = entry.slice(0, separator).split(' ');
+  if (mode !== '160000') recordBlob(oid, entry.slice(separator + 1));
 }
 
 let head = [];
@@ -207,19 +233,24 @@ try {
 }
 const commits = git('rev-list', '--all', ...head).toString('utf8').trim().split('\n').filter(Boolean);
 for (const commit of commits) {
-  scanBytes(git('cat-file', 'commit', commit), 'Git commit ' + commit.slice(0, 12), true);
+  scanBytes(git('cat-file', 'commit', commit), 'Git commit ' + commit.slice(0, 12), { commit: true });
   for (const entry of gitRecords('ls-tree', '-r', '-z', commit)) {
     const separator = entry.indexOf('\t');
     const [, type, oid] = entry.slice(0, separator).split(' ');
-    scanPath(entry.slice(separator + 1));
-    if (type === 'blob') scanBlob(oid);
+    const path = entry.slice(separator + 1);
+    scanPath(path);
+    if (type === 'blob') recordBlob(oid, path);
   }
+}
+for (const [oid, html] of blobs) {
+  scanBytes(git('cat-file', 'blob', oid), 'Git blob ' + oid.slice(0, 12), { html });
 }
 
 if (values.dist) await scanPublishedArtifacts();
 console.log('Worktree entries scanned: ' + paths.length);
 console.log('Git commits scanned: ' + commits.length);
-console.log('Git index and history blobs scanned: ' + scannedBlobs.size);
+console.log('Git index and history blobs scanned: ' + blobs.size);
+console.log('Image metadata entries scanned: ' + imageEntries);
 console.log('Binary content entries skipped: ' + binaryEntries);
 categories.forEach((category, index) => console.log(category + ' occurrences: ' + totals[index]));
 if (privateTerms.length) console.log('Private terms checked: ' + privateTerms.length);

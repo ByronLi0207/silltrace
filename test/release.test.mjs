@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 
 const repo = dirname(import.meta.dirname);
 
@@ -20,6 +21,7 @@ function fixture(t, scripts = []) {
   const root = mkdtempSync(join(repo, '.release-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'scripts'));
+  if (scripts.includes('audit.mjs')) scripts = [...scripts, 'audit-metadata.mjs'];
   for (const script of scripts) {
     copyFileSync(join(repo, 'scripts', script), join(root, 'scripts', script));
   }
@@ -43,7 +45,7 @@ function writeSite(root) {
   write(root, 'data/sherman-island.csv', '0,1\n2,3\n');
   write(root, 'data/sherman-island.grid.json', '{}');
   write(root, 'data/README.md', 'Terrain provenance');
-  write(root, 'data/source/sherman-island-3dep.tif', Buffer.from([73, 73, 0]));
+  write(root, 'data/source/sherman-island-3dep.tif', tiffDescription('Terrain fixture'));
   write(root, 'docs/silltrace.html', '<!doctype html><title>Offline workbench</title>');
 }
 
@@ -66,6 +68,53 @@ function runAudit(root, privateTerms = '', ...options) {
     encoding: 'utf8',
     env: { ...process.env, SILLTRACE_PRIVATE_TERMS: privateTerms },
   });
+}
+
+function standaloneText(type, text) {
+  return 'data:text/' + type + ';base64,' + Buffer.from(text).toString('base64');
+}
+
+function tiffDescription(text, byteOrder = 'LE') {
+  const description = Buffer.from(text + '\0');
+  const directoryEnd = 8 + 2 + 12 + 4;
+  const bytes = Buffer.alloc(directoryEnd + description.length);
+  const writeShort = bytes['writeUInt16' + byteOrder].bind(bytes);
+  const writeLong = bytes['writeUInt32' + byteOrder].bind(bytes);
+  bytes.write(byteOrder === 'LE' ? 'II' : 'MM');
+  writeShort(42, 2);
+  writeLong(8, 4);
+  writeShort(1, 8);
+  writeShort(270, 10); // ImageDescription tag
+  writeShort(2, 12); // ASCII type
+  writeLong(description.length, 14);
+  writeLong(directoryEnd, 18);
+  description.copy(bytes, directoryEnd);
+  return bytes;
+}
+
+function pngChunk(type, data) {
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length);
+  chunk.write(type, 4);
+  data.copy(chunk, 8);
+  let checksum = 0xffffffff;
+  for (const byte of chunk.subarray(4, 8 + data.length)) {
+    checksum ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      checksum = (checksum >>> 1) ^ ((checksum & 1) ? 0xedb88320 : 0);
+    }
+  }
+  chunk.writeUInt32BE((~checksum) >>> 0, 8 + data.length);
+  return chunk;
+}
+
+function pngWithMetadata(...chunks) {
+  const signature = Buffer.from('89504e470d0a1a0a', 'hex');
+  const header = Buffer.from('00000001000000010800000000', 'hex');
+  return Buffer.concat([
+    signature, pngChunk('IHDR', header), ...chunks,
+    pngChunk('IDAT', deflateSync(Buffer.from([0, 0]))), pngChunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 test('build publishes listed assets and excludes unlisted local and ignored inputs', (t) => {
@@ -192,14 +241,101 @@ test('publish audit scans text embedded inside the standalone workbench', (t) =>
   writeSite(root);
   write(root, '.gitignore', '/dist/\n/.artifacts/\n');
   const syntheticAddress = ['fixture', 'example.org'].join('@');
-  const dataUrl = 'data:text/javascript;base64,' + Buffer.from(syntheticAddress).toString('base64');
-  write(root, 'docs/silltrace.html', '<script type="module" src="' + dataUrl + '"></script>');
+  const dataUrl = standaloneText('javascript', syntheticAddress);
   execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
+  write(root, 'dist/silltrace.html', '<script type="module" src="' + dataUrl + '"></script>');
 
   const dirty = runAudit(root, '', '--dist');
   assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Email match at published entry #\d+ embedded text/);
   assert.match(dirty.stdout, /Email occurrences: 1/);
   assert.equal(dirty.stdout.includes(syntheticAddress), false);
+});
+
+test('audit decodes standalone worktree, index, and historical HTML snapshots', (t) => {
+  const root = fixture(t, ['audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  const historicalAddress = ['historical-fixture', 'example.org'].join('@');
+  const stagedAddress = ['staged-fixture', 'example.org'].join('@');
+  const localAddress = ['local-fixture', 'example.org'].join('@');
+  const path = 'docs/silltrace.html';
+  const moduleUrl = standaloneText('javascript', historicalAddress);
+  const historicalHtml = '<script type="importmap">{"imports":{"fixture":"' + moduleUrl + '"}}</script>';
+  write(root, 'a-copy.txt', historicalHtml);
+  git(root, 'add', 'a-copy.txt');
+  git(root, 'commit', '--quiet', '-m', 'Add a plain text copy of HTML');
+  write(root, path, historicalHtml);
+  git(root, 'add', path);
+  git(root, 'commit', '--quiet', '-m', 'Add historical standalone workbench');
+  write(root, path, '<a href="' + standaloneText('plain', stagedAddress) + '">Data guide</a>');
+  git(root, 'add', path);
+  write(root, path, '<a href="' + standaloneText('plain', localAddress) + '">Data guide</a>');
+
+  const dirty = runAudit(root);
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Email match at worktree entry #\d+ embedded text/);
+  assert.equal([...dirty.stdout.matchAll(/Email match at Git blob [a-f0-9]+ embedded text/g)].length, 2);
+  assert.match(dirty.stdout, /Email occurrences: 3\b/);
+  for (const address of [historicalAddress, stagedAddress, localAddress]) {
+    assert.equal(dirty.stdout.includes(address), false);
+  }
+});
+
+test('audit reads PNG text, compressed text, international text, and EXIF', (t) => {
+  const root = fixture(t, ['audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  const syntheticAddress = ['png-fixture', 'example.org'].join('@');
+  const comment = Buffer.from(syntheticAddress);
+  const compressed = deflateSync(comment);
+  write(root, 'docs/photo.png', pngWithMetadata(
+    pngChunk('tEXt', Buffer.concat([Buffer.from('Author\0'), comment])),
+    pngChunk('zTXt', Buffer.concat([Buffer.from('Description\0\0'), compressed])),
+    pngChunk('iTXt', Buffer.concat([Buffer.from('Description\0\0\0en\0Note\0'), comment])),
+    pngChunk('iTXt', Buffer.concat([Buffer.from('Description\0\x01\0en\0Note\0'), compressed])),
+    pngChunk('eXIf', tiffDescription(syntheticAddress)),
+  ));
+  git(root, 'add', 'docs/photo.png');
+  git(root, 'commit', '--quiet', '-m', 'Add image metadata fixture');
+  git(root, 'rm', 'docs/photo.png');
+  git(root, 'commit', '--quiet', '-m', 'Remove image metadata fixture');
+
+  const dirty = runAudit(root);
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Email match at Git blob [a-f0-9]+ PNG metadata/);
+  assert.match(dirty.stdout, /Email occurrences: 5\b/);
+  assert.equal(dirty.stdout.includes(syntheticAddress), false);
+});
+
+test('publish audit reads published TIFF metadata', (t) => {
+  const root = fixture(t, ['build.mjs', 'audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  writeSite(root);
+  write(root, '.gitignore', '/dist/\n/.artifacts/\n');
+  const syntheticAddress = ['tiff-fixture', 'example.org'].join('@');
+  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
+  write(root, 'dist/data/source/sherman-island-3dep.tif', tiffDescription(syntheticAddress, 'BE'));
+
+  const dirty = runAudit(root, '', '--dist');
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Email match at published entry #\d+ TIFF metadata/);
+  assert.match(dirty.stdout, /Email occurrences: 1\b/);
+  assert.equal(dirty.stdout.includes(syntheticAddress), false);
+});
+
+test('audit rejects invalid TIFF metadata bounds and overlong compressed PNG text', (t) => {
+  const root = fixture(t, ['audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  const tiff = tiffDescription('Fixture description');
+  tiff.writeUInt32LE(tiff.length + 1, 18);
+  write(root, 'bad.tif', tiff);
+  write(root, 'bad.png', pngWithMetadata(pngChunk('zTXt', Buffer.concat([
+    Buffer.from('Description\0\0'), deflateSync(Buffer.alloc(5 * 1024 * 1024, 'a')),
+  ]))));
+
+  const dirty = runAudit(root);
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Cannot inspect TIFF metadata at worktree entry #\d+/);
+  assert.match(dirty.stdout, /Cannot inspect PNG metadata at worktree entry #\d+/);
 });
 
 test('audit scans unignored files and reachable history for private text', (t) => {
