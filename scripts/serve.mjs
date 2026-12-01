@@ -12,7 +12,8 @@ const { values, positionals } = parseArgs({
     base: { type: 'string', default: '/' },
   },
 });
-const rawPort = values.port ?? positionals[0] ?? '4173';
+const requestedPort = values.port ?? positionals[0];
+const rawPort = requestedPort ?? '4173';
 const port = Number(rawPort);
 if (
   positionals.length > (values.port === undefined ? 1 : 0) ||
@@ -92,6 +93,17 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(port, host, () => {
+server.on('error', (error) => {
+  if (error.code !== 'EADDRINUSE') throw error;
+  if (requestedPort === undefined) {
+    console.warn('Port ' + port + ' is already in use. Selecting an available loopback port.');
+    server.listen(0, host);
+  } else {
+    console.error('Port ' + port + ' is already in use. Try npm start -- --port 0.');
+    process.exitCode = 1;
+  }
+});
+server.on('listening', () => {
   console.log('Preview at http://' + host + ':' + server.address().port + base);
 });
+server.listen(port, host);
