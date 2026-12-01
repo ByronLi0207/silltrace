@@ -1,0 +1,323 @@
+import { MAX_CSV_BYTES, parseGrid, solve, summarize, trace } from '../src/core.mjs';
+import { connectionCsv } from '../src/export.mjs';
+import { PRESETS, resolvePreset } from '../src/presets.mjs';
+import { createMapRenderer, drawCoverage, drawRoute, format, mapCellAt } from './visuals.mjs';
+
+const $ = (id) => document.getElementById(id);
+const map = $('terrain-map');
+const renderMap = createMapRenderer(map);
+const levelSlider = $('level-slider');
+const levelNumber = $('level-number');
+const terrainSelect = $('terrain-select');
+const fileInput = $('file-input');
+const jumpButton = $('jump-button');
+
+const state = { neighbors: 4, layer: 'connected', sourceMode: false };
+let pendingPaint = 0;
+let dataRequest = 0;
+
+function message(text = '', isError = false) {
+  const notice = $('notice');
+  notice.textContent = text;
+  notice.hidden = !text;
+  notice.dataset.error = String(isError);
+}
+
+function coordinates(index) {
+  return `${index % state.grid.width}, ${Math.floor(index / state.grid.width)}`;
+}
+
+function bounds() {
+  const { grid, level } = state;
+  const low = Math.min(grid.min, level);
+  const high = Math.max(grid.max, level);
+  if (low !== high) return [low, high];
+  if (low >= 1e9) return [low - 1, high];
+  if (high <= -1e9) return [low, high + 1];
+  return [low - 1, high + 1];
+}
+
+function recompute() {
+  state.result = solve(state.grid, state.sources, state.neighbors);
+  state.route = trace(state.result, state.target);
+  state.arrivalOrder = state.result.levels.filter(Number.isFinite).sort();
+}
+
+function setLayer(layer) {
+  state.layer = layer;
+  const elevationOnly = layer === 'elevation';
+  $('water-legend').textContent = elevationOnly ? 'At or below level' : 'Connected';
+  $('isolated-legend').hidden = elevationOnly;
+  $('map-caption').lastChild.textContent = elevationOnly
+    ? ' Elevation-only threshold' : ' Source-seeded reachability';
+}
+
+function setDataset({ grid, source, target, level }, { id, units, caption }) {
+  state.grid = grid;
+  state.sources = [source];
+  state.target = target;
+  state.level = level;
+  state.units = units;
+  state.dataset = id;
+  state.elevationOrder = grid.elevations.filter(Number.isFinite).sort();
+  state.levelBounds = bounds();
+  state.sourceMode = false;
+  setLayer('connected');
+  $('source-mode').setAttribute('aria-pressed', 'false');
+  $('source-mode').textContent = 'Edit sources';
+  $('map-help').textContent = 'Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.';
+  document.querySelector('input[name="layer"][value="connected"]').checked = true;
+  terrainSelect.value = id;
+  $('dataset-caption').textContent = caption;
+  $('grid-size').textContent = `${format(grid.width)} × ${format(grid.height)} cells`;
+  $('map-shell').style.aspectRatio = String(Math.max(0.95, Math.min(2.2, grid.width / grid.height)));
+  $('missing-legend').hidden = state.elevationOrder.length === grid.elevations.length;
+  updateLevelInputs();
+  recompute();
+  requestPaint();
+}
+
+function updateLevelInputs() {
+  const [low, high] = state.levelBounds;
+  levelSlider.min = String(low);
+  levelSlider.max = String(high);
+  levelSlider.value = String(state.level);
+  levelSlider.setAttribute('aria-valuetext', `${format(state.level)} ${state.units}`);
+  levelNumber.value = String(state.level);
+  $('level-units').textContent = state.units;
+  $('level-min').textContent = `${format(low)} ${state.units}`;
+  $('level-max').textContent = `${format(high)} ${state.units}`;
+}
+
+function setLevel(level) {
+  state.level = level;
+  if (level < state.levelBounds[0] || level > state.levelBounds[1]) {
+    state.levelBounds = bounds();
+  }
+  updateLevelInputs();
+  requestPaint();
+}
+
+function setTarget(index) {
+  state.target = index;
+  state.route = trace(state.result, index);
+  requestPaint();
+}
+
+function cellStatus() {
+  const z = state.grid.elevations[state.target];
+  const first = state.result.levels[state.target];
+  if (Number.isNaN(z)) return ['No elevation data', 'neutral'];
+  if (!Number.isFinite(first)) return ['No path from a source', 'neutral'];
+  if (first <= state.level) return ['Connected at this level', 'connected'];
+  if (z <= state.level) return ['Low, but still isolated', 'isolated'];
+  return ['Above the current level', 'neutral'];
+}
+
+function renderInspector() {
+  const { grid, route, units, level, target, result } = state;
+  const [description, kind] = cellStatus();
+  $('cell-coordinates').textContent = `(${coordinates(target)})`;
+  $('cell-state').textContent = description;
+  $('cell-state').dataset.kind = kind;
+  const threshold = $('threshold-value');
+  threshold.replaceChildren();
+  if (route) {
+    const suffix = document.createElement('small');
+    suffix.textContent = units;
+    threshold.append(`${format(route.level)} `, suffix);
+    threshold.title = String(route.level);
+  } else {
+    threshold.textContent = '—';
+    threshold.title = '';
+  }
+
+  jumpButton.disabled = !route || level === route.level;
+  const z = grid.elevations[target];
+  $('cell-elevation').textContent = Number.isFinite(z) ? `${format(z)} ${units}` : '—';
+  $('route-detail').textContent = route ? `(${coordinates(route.bottleneck)})` : '—';
+  const stats = summarize(result, level);
+  const valid = state.elevationOrder.length;
+  for (const category of ['connected', 'isolated', 'above']) {
+    const percent = stats[category] / valid * 100;
+    $(`count-${category}`).textContent = `${format(stats[category])} · ${percent.toFixed(1)}%`;
+    $(`bar-${category}`).style.width = `${percent}%`;
+  }
+  $('valid-count').textContent = `${format(valid)} valid cells`;
+  $('route-count').textContent = route ? `${format(route.cells.length)} cells` : 'No route';
+  $('profile-note').textContent = route
+    ? `Dashed teal marks the current water level (${format(level)} ${units}). The amber point marks the first highest cell.`
+    : 'Select a reachable cell to see a route.';
+  map.setAttribute('aria-label', `Terrain raster. Selected cell ${coordinates(target)}. ${description}.`);
+  $('coverage-chart').setAttribute('aria-label',
+    `At the selected level: ${format(stats.connected)} connected cells and ${format(stats.connected + stats.isolated)} cells at or below the water level.`);
+  $('profile-chart').setAttribute('aria-label', route
+    ? `Route of ${format(route.cells.length)} cells. Its highest elevation is ${format(route.level)} ${units}.`
+    : 'No route to the selected cell.');
+}
+
+function requestPaint() {
+  if (pendingPaint) return;
+  pendingPaint = requestAnimationFrame(() => {
+    pendingPaint = 0;
+    renderInspector();
+    renderMap(state);
+    drawRoute($('profile-chart'), state);
+    drawCoverage($('coverage-chart'), state);
+  });
+}
+
+function applyTool(index) {
+  if (!state.sourceMode) {
+    message();
+    setTarget(index);
+    return;
+  }
+  if (Number.isNaN(state.grid.elevations[index])) {
+    message('A source needs a cell with an elevation.', true);
+    return;
+  }
+  const removing = state.sources.includes(index);
+  if (removing && state.sources.length === 1) {
+    message('Keep at least one source. Add another source before removing this one.', true);
+    return;
+  }
+  state.sources = removing ? state.sources.filter((source) => source !== index) : [...state.sources, index];
+  message(`Source ${removing ? 'removed from' : 'added at'} (${coordinates(index)}). ${state.sources.length} active ${state.sources.length === 1 ? 'source' : 'sources'}.`);
+  recompute();
+  requestPaint();
+}
+
+map.addEventListener('click', (event) => {
+  const index = mapCellAt(map, state.grid, event.clientX, event.clientY);
+  if (index !== null) applyTool(index);
+});
+
+map.addEventListener('keydown', (event) => {
+  const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  const move = moves[event.key];
+  if (move) {
+    event.preventDefault();
+    const { width, height } = state.grid;
+    const column = Math.min(width - 1, Math.max(0, state.target % width + move[0]));
+    const row = Math.min(height - 1, Math.max(0, Math.floor(state.target / width) + move[1]));
+    setTarget(row * width + column);
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    applyTool(state.target);
+  }
+});
+
+$('source-mode').addEventListener('click', (event) => {
+  state.sourceMode = !state.sourceMode;
+  event.currentTarget.setAttribute('aria-pressed', String(state.sourceMode));
+  event.currentTarget.textContent = state.sourceMode ? 'Done editing' : 'Edit sources';
+  $('map-help').textContent = state.sourceMode
+    ? 'Select a cell to add or remove a source. With the map focused, move with arrows and press Enter to toggle.'
+    : 'Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.';
+  message();
+});
+
+document.querySelectorAll('input[name="neighbors"]').forEach((choice) => {
+  choice.addEventListener('change', () => {
+    state.neighbors = Number(choice.value);
+    recompute();
+    requestPaint();
+  });
+});
+
+document.querySelectorAll('input[name="layer"]').forEach((choice) => {
+  choice.addEventListener('change', () => {
+    setLayer(choice.value);
+    requestPaint();
+  });
+});
+
+levelSlider.addEventListener('input', () => setLevel(levelSlider.valueAsNumber));
+levelNumber.addEventListener('change', () => {
+  if (!levelNumber.validity.valid || !Number.isFinite(levelNumber.valueAsNumber)) {
+    message('Enter a water level from -1,000,000,000 to 1,000,000,000.', true);
+    updateLevelInputs();
+    return;
+  }
+  message();
+  setLevel(levelNumber.valueAsNumber);
+});
+
+jumpButton.addEventListener('click', () => {
+  if (state.route) setLevel(state.route.level);
+});
+
+let shermanText;
+terrainSelect.addEventListener('change', async () => {
+  const id = terrainSelect.value;
+  const request = ++dataRequest;
+  message();
+  if (id === 'custom') {
+    setDataset(state.custom.data, state.custom.metadata);
+    return;
+  }
+  try {
+    if (id === 'sherman' && shermanText === undefined) {
+      message('Loading the bundled Sherman Island raster…');
+      const response = await fetch(new URL(`../data/${PRESETS.sherman.file}`, import.meta.url));
+      if (!response.ok) throw new Error('The bundled raster could not be loaded.');
+      shermanText = await response.text();
+    }
+    if (request !== dataRequest) return;
+    setDataset(resolvePreset(id, shermanText), { id, ...PRESETS[id] });
+    message();
+  } catch (error) {
+    if (request !== dataRequest) return;
+    terrainSelect.value = state.dataset;
+    message(error.message, true);
+  }
+});
+
+$('import-button').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files[0];
+  fileInput.value = '';
+  if (!file) return;
+  const request = ++dataRequest;
+  try {
+    if (file.size > MAX_CSV_BYTES) throw new Error('The terrain CSV exceeds the 8 MiB limit.');
+    const text = await file.text();
+    if (request !== dataRequest) return;
+    const grid = parseGrid(text);
+    const source = grid.elevations.indexOf(grid.min);
+    const center = Math.floor(grid.height / 2) * grid.width + Math.floor(grid.width / 2);
+    const target = Number.isFinite(grid.elevations[center]) ? center : source;
+    const level = grid.min + (grid.max - grid.min) / 3;
+    state.custom = {
+      data: { grid, source, target, level },
+      metadata: { id: 'custom', units: 'units', caption: 'Local raster' },
+    };
+    const option = $('custom-option');
+    option.hidden = false;
+    option.disabled = false;
+    setDataset(state.custom.data, state.custom.metadata);
+    message(`Loaded ${file.name} locally. Edit sources to move the initial source.`);
+  } catch (error) {
+    if (request === dataRequest) {
+      terrainSelect.value = state.dataset;
+      message(error.message, true);
+    }
+  }
+});
+
+$('export-button').addEventListener('click', () => {
+  const blob = new Blob([connectionCsv(state.result, state.level)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `silltrace-${state.dataset}.csv`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+});
+
+const observer = new ResizeObserver(requestPaint);
+observer.observe(map);
+observer.observe($('profile-chart'));
+observer.observe($('coverage-chart'));
+setDataset(resolvePreset('basin'), { id: 'basin', ...PRESETS.basin });

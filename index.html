@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c151a">
+  <meta name="description" content="Explore when water can reach a cell, trace the route, and find the elevation that controls the connection.">
+  <title>Silltrace — Terrain connectivity</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./ui/app.mjs"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="frame header-inner">
+      <a class="wordmark" href="./" aria-label="Silltrace home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Silltrace</a>
+      <nav aria-label="Tools">
+        <a class="nav-link" href="#method">Method</a>
+        <button id="import-button" class="button secondary" type="button">Import CSV <span aria-hidden="true">↑</span></button>
+        <input id="file-input" type="file" accept=".csv,.txt,text/csv,text/plain" hidden>
+      </nav>
+    </div>
+  </header>
+
+  <main class="frame">
+    <section class="intro" aria-labelledby="title">
+      <div class="intro-copy">
+        <h1 id="title">Follow the water<span>.</span></h1>
+        <p>Find where water can reach, what blocks it, and the water level that opens a path.</p>
+      </div>
+      <div class="intro-meta" aria-label="Raster dimensions and source">
+        <strong id="dataset-caption">Synthetic terrain</strong>
+        <span id="grid-size">192 × 108 cells</span>
+      </div>
+    </section>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <div class="workspace">
+      <section class="panel map-panel" aria-label="Terrain map and water level">
+        <div class="map-toolbar">
+          <label class="terrain-control">
+            <span class="sr-only">Terrain</span>
+            <select id="terrain-select">
+              <option value="basin">Twin Basin</option>
+              <option value="sherman">Sherman Island</option>
+              <option id="custom-option" value="custom" hidden disabled>Local raster</option>
+            </select>
+          </label>
+          <fieldset class="segments" aria-label="Map layer">
+            <label><input type="radio" name="layer" value="connected" checked><span>Connectivity</span></label>
+            <label><input type="radio" name="layer" value="elevation"><span>Elevation only</span></label>
+          </fieldset>
+        </div>
+
+        <div id="map-shell" class="map-shell">
+          <canvas id="terrain-map" tabindex="0" aria-label="Terrain raster" aria-describedby="map-help"></canvas>
+          <div class="map-caption" id="map-caption" aria-hidden="true"><span></span> Source-seeded reachability</div>
+        </div>
+        <div class="map-tools">
+          <div id="legend" class="legend" aria-label="Map legend">
+            <span><i class="key water"></i><span id="water-legend">Connected</span></span>
+            <span id="isolated-legend"><i class="key isolated"></i>Low, isolated</span>
+            <span><i class="key land"></i>Above level</span>
+            <span id="missing-legend" hidden><i class="key missing"></i>No data</span>
+          </div>
+          <button id="source-mode" class="button text" type="button" aria-pressed="false">Edit sources</button>
+        </div>
+        <div class="level-control">
+          <div class="level-heading">
+            <label for="level-slider">Water level</label>
+            <div class="numeric-wrap"><input id="level-number" type="number" min="-1000000000" max="1000000000" step="any" aria-label="Enter water level"><span id="level-units">m</span></div>
+          </div>
+          <input id="level-slider" type="range" step="any" aria-label="Water level" aria-describedby="level-scale">
+          <div class="level-scale" id="level-scale"><span id="level-min"></span><span id="level-max"></span></div>
+        </div>
+      </section>
+
+      <aside class="panel inspector" aria-labelledby="inspect-title">
+        <div class="inspector-head">
+          <h2 id="inspect-title">Cell inspector</h2>
+          <output id="cell-coordinates" class="coordinates"></output>
+        </div>
+        <p class="cell-state" id="cell-state"></p>
+        <div class="threshold-readout">
+          <div class="small-label" id="threshold-label">First connected at</div>
+          <div id="threshold-value" class="threshold-value"></div>
+        </div>
+        <button id="jump-button" class="button primary" type="button">Set water to spill level <span aria-hidden="true">↗</span></button>
+        <dl class="cell-details">
+          <div><dt>Cell elevation</dt><dd id="cell-elevation"></dd></div>
+          <div><dt id="route-detail-label">Highest cell on route</dt><dd id="route-detail"></dd></div>
+        </dl>
+        <div class="coverage" aria-labelledby="coverage-title">
+          <h3 id="coverage-title">At this water level</h3>
+          <div class="coverage-bar" aria-hidden="true"><span id="bar-connected"></span><span id="bar-isolated"></span><span id="bar-above"></span></div>
+          <dl>
+            <div><dt><i class="key water"></i>Connected</dt><dd id="count-connected"></dd></div>
+            <div><dt><i class="key isolated"></i>Low, isolated</dt><dd id="count-isolated"></dd></div>
+            <div><dt><i class="key land"></i>Above level</dt><dd id="count-above"></dd></div>
+          </dl>
+        </div>
+        <div class="inspector-foot">
+          <fieldset class="segments neighbors" aria-label="Neighbor rule">
+            <label><input type="radio" name="neighbors" value="4" checked><span>4 neighbors</span></label>
+            <label><input type="radio" name="neighbors" value="8"><span>8 neighbors</span></label>
+          </fieldset>
+          <button id="export-button" class="button text" type="button">Export CSV <span aria-hidden="true">↓</span></button>
+        </div>
+      </aside>
+    </div>
+
+    <p id="map-help" class="map-help">Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.</p>
+
+    <div class="analysis-grid">
+      <section class="panel chart-panel" aria-labelledby="profile-title">
+        <div class="chart-head"><h2 id="profile-title">Route elevation</h2><span id="route-count"></span></div>
+        <canvas id="profile-chart" role="img" aria-label="Elevation by step along the selected route"></canvas>
+        <p id="profile-note" class="chart-note"></p>
+      </section>
+      <section class="panel chart-panel" aria-labelledby="curve-title">
+        <div class="chart-head"><h2 id="curve-title">Reach by water level</h2><span id="valid-count"></span></div>
+        <canvas id="coverage-chart" role="img" aria-label="Connected and low-lying cell shares by water level"></canvas>
+        <p class="chart-note">Amber shows all cells at or below the level. Teal counts only cells linked to a source.</p>
+      </section>
+    </div>
+
+    <section id="method" class="method" aria-labelledby="method-title">
+      <h2 id="method-title">How the map works</h2>
+      <div>
+        <p>For each cell, Silltrace finds a route from a source that minimizes the highest elevation crossed. The cell connects as soon as water reaches that elevation. Corners are traversable only in 8-neighbor mode.</p>
+        <p>This is static surface connectivity. The model omits water volume, flow timing, tides, structures, and uncertainty. Missing cells block traversal. Use these maps for exploration and quick raster checks.</p>
+        <details>
+          <summary>CSV format and data source</summary>
+          <p>Use a rectangular numeric matrix with commas, no headers, and one raster row per line. Use <code>NA</code> or an empty field for a missing cell. The limit is 250,000 cells and 1,000 on either axis. The top-left cell is column 0, row 0. Imported files stay in your browser.</p>
+          <p>Twin Basin is generated in code. Sherman Island is a public-domain USGS 3DEP elevation subset. <a href="./data/README.md">Read the dataset provenance</a>.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="frame">Silltrace <span>·</span> Open-source terrain connectivity</div></footer>
+</body>
+</html>
