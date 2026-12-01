@@ -6,6 +6,7 @@ Use Node.js 22 or later.
 npm ci --offline
 npm test
 npm run demo
+npm run bundle -- --check
 npm run build
 npm run audit
 ```
@@ -18,7 +19,9 @@ npm start -- --base /silltrace/
 
 The preview prints its loopback URL. Keep calculations in `src/` usable from both a browser and Node. For algorithm changes, include a small case that can be checked by hand or by independent fixed-level reachability.
 
-The CI browser job uses Chrome and a separately pinned Playwright test dependency. With Chrome installed locally, run the same smoke test.
+Regenerate `docs/silltrace.html` with `npm run bundle` when the workbench, bundled data, or data guide changes. The check compares the generated HTML with the committed download. Keep the generated file and its source changes in the same release.
+
+The CI browser matrix uses Chrome and Firefox with a separately pinned Playwright test dependency. With Chrome installed locally, run the same Chrome smoke test.
 
 ```sh
 npm --prefix tools/browser ci --no-audit --no-fund --ignore-scripts
@@ -26,6 +29,13 @@ npm --prefix tools/browser test
 ```
 
 Set `SILLTRACE_CHROME_EXECUTABLE` to the browser executable if Chrome is installed in a custom location.
+
+For Firefox, install the pinned Playwright browser and select that engine. On a minimal Linux installation, add `--with-deps` to the browser installation command.
+
+```sh
+npm --prefix tools/browser exec -- playwright-core install firefox
+SILLTRACE_BROWSER_ENGINE=firefox npm --prefix tools/browser test
+```
 
 Use English throughout the repository. Keep private data, credentials, and machine-specific paths out of source files, sample rasters, screenshots, and Git history. The text audit accepts the reserved example address and permits GitHub-provided no-reply addresses in Git author and committer fields. It also checks for common desktop home paths and recognizable credential signatures. Before committing a screenshot, open it and inspect the visible content and image metadata for private details. [GitHub no-reply addresses](https://docs.github.com/en/account-and-profile/reference/email-addresses-reference)
 

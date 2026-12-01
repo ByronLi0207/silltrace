@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### R2 review fixes
+
+- Add a standalone HTML workbench, with a reproducibility check in CI and both terrain examples available offline.
+- Show distinct axis values and preserve map colors for close or subnormal elevations. Cache the clipped route overlay and retain extrema and the spill marker when drawing long route profiles.
+- Carry a GeoTIFF's spatial reference and the workbench's current selection in an optional, validated GIS JSON sidecar. Keep a checksum-pinned copy of the Sherman Island source TIFF for exact conversion.
+- Export per-cell CSVs for both neighbor rules. Show the Sherman Island comparison at 2.000 m and test the workbench in both Chrome and Firefox.
+- Add accessible source, target, and spill markers and accept `Float32Array` raster inputs.
+
+### R1 review fixes
+
 - Start the local preview on an available port if the default is occupied. Report an actionable command when a specific port is unavailable.
 - Display round-trippable elevation and connection values. Restore each terrain's sources, selected cell, water level, and zoom when switching within the workbench.
 - Add validated column and row navigation and zoom centered on the selected cell for dense rasters.

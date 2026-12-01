@@ -2,7 +2,9 @@
 
 **Find the first water level that connects each terrain cell to a source, then trace the route that makes it possible.**
 
-[Run the workbench locally](#quick-start) · [Reproduce the numbers](#reproduce-the-results)
+[Download the standalone workbench](docs/silltrace.html?raw=true) · [Run from a checkout](#quick-start) · [Reproduce the numbers](#reproduce-the-results)
+
+Save the standalone HTML file, then open it in Chrome or Firefox. It includes both terrain examples and runs without Node.js or a web server.
 
 ![Silltrace running on Twin Basin at 5.8 m. Teal cells connect to the source on the left. The amber basin on the right lies below that level but remains isolated. A dashed route crosses the controlling spill cell at 6.719 m.](docs/workbench.png)
 
@@ -19,7 +21,7 @@ Silltrace gives GIS students, educators, and raster analysts a way to check why 
 
 ## Quick start
 
-Use [Node.js 22 or later](https://nodejs.org/). The workbench and engine have no runtime dependencies, account, API key, or GPU requirement.
+Use [Node.js 22 or later](https://nodejs.org/) for the checkout commands. The workbench and engine have no runtime dependencies, account, API key, or GPU requirement. Use a current desktop version of Chrome or Firefox. The browser suite exercises both engines.
 
 Run the preview from a local copy of the repository.
 
@@ -44,7 +46,7 @@ npm test
 npm run demo
 ```
 
-This runs the same engine and presets as the browser. It prints the results below and writes `.artifacts/summary.json`, both per-cell export tables, and an importable Twin Basin grid. The generated files are ignored by Git.
+This runs the same engine and presets as the browser. It writes `.artifacts/summary.json`, an importable `twin-basin-grid.csv`, and one per-cell CSV for each terrain and adjacency at its initial water level. For example, `sherman-island-4-neighbors.csv` and `sherman-island-8-neighbors.csv` are both evaluated at 1.600 m. The generated files are ignored by Git.
 
 | Terrain | Neighbors | Initial water level | Connected cells at initial level | Low, isolated cells at initial level | Target first connects |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -54,6 +56,8 @@ This runs the same engine and presets as the browser. It prints the results belo
 | Sherman Island | 8 | 1.600 m | 9,534 | 13,763 | 1.911 m |
 
 Twin Basin is an original synthetic raster. Sherman Island is a public-domain U.S. Geological Survey 3D Elevation Program crop in the Sacramento–San Joaquin Delta. The input elevation at the selected Sherman Island target is -3.268 m. All counts and thresholds above are computed from the bundled grids. [Data provenance and regeneration](data/README.md)
+
+At **2.000 m** on Sherman Island, the neighbor rule changes whether the selected cell connects. The same water level connects **9,562** cells with four neighbors and **23,415** with eight. With four neighbors, another **13,853** low cells remain isolated. [Four-neighbor capture](docs/sherman-four.png) · [Eight-neighbor capture](docs/sherman-eight.png)
 
 ## Use your own grid
 
@@ -67,7 +71,7 @@ NA,5,2
 
 The browser selects the first lowest valid cell as the initial source. Set additional sources with **Edit sources**. Coordinates are zero-based `(column, row)` from the top left. The inspector displays connection and elevation values with enough digits to recover the stored number, including scientific notation for very small values. The app keeps imports and per-terrain source, cell, water-level, and zoom settings in the current browser page. It uses the grid's own elevation units.
 
-For a GeoTIFF, convert the elevation band to a headerless matrix. Keep the original file for its coordinate reference system, affine transform, and height reference. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
+For a GeoTIFF, convert an elevation band to a headerless matrix and request the optional `.grid.json` sidecar. Import the CSV, open **GIS metadata**, and attach the JSON. The workbench checks the dimensions and verifies the input CSV checksum when one is provided. Export the results CSV and GIS JSON together for a spatial join by zero-based column and row. The JSON records the current target, sources, water level, and adjacency. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
 
 **Export CSV** writes a headed results table, with one row per cell and its elevation, connection level, current class, source flag, predecessor coordinates, water level, and neighbor rule. Import reads the headerless elevation matrix. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
 
@@ -88,7 +92,7 @@ console.log(summarize(solution, 2));
 // { connected: 1, isolated: 1, above: 1, missing: 0 }
 ```
 
-Input source and target indices are row-major (`row * width + column`). Use `createGrid(width, height, elevations)` for numeric arrays and `NaN` holes. The returned `levels` array uses `Infinity` for unreachable cells and `NaN` for missing cells. Treat result arrays as read-only. `trace` returns `null` for either case. When several routes attain the same threshold, source order and fixed neighbor order determine the returned witness.
+Input source and target indices are row-major (`row * width + column`). Use `createGrid(width, height, elevations)` with a numeric array, `Float32Array`, or `Float64Array`. Use `NaN` for a missing cell. The returned `levels` array uses `Infinity` for unreachable cells and `NaN` for missing cells. Treat result arrays as read-only. `trace` returns `null` for either case. When several routes attain the same threshold, source order and fixed neighbor order determine the returned witness.
 
 ## Method and validation
 
@@ -113,7 +117,7 @@ Silltrace models static equal-level surface connectivity. It omits water supply 
 
 ## GitHub Pages
 
-`npm run build` creates `dist/`. It contains the static workbench with relative asset paths, suitable for a repository subpath. Preview that configuration with `npm start -- --base /silltrace/`. To host the demo on GitHub, select **GitHub Actions** as the Pages source and use the included **GitHub Pages** workflow on `main`. [GitHub Pages publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+`npm run build` creates `dist/`. It contains the static workbench with relative asset paths and the standalone download. Preview a repository subpath with `npm start -- --base /silltrace/`. To host the demo on GitHub, select **GitHub Actions** as the Pages source and use the included **GitHub Pages** workflow on `main`. [GitHub Pages publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 ## Citation
 
