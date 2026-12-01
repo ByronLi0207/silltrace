@@ -3,12 +3,13 @@
 # dependencies = ["Pillow==11.3.0"]
 # ///
 
-"""Convert the public-domain Sherman Island 3DEP snapshot to elevation CSV."""
+"""Replay the pinned Sherman Island 3DEP snapshot or request a fresh crop."""
 
 import argparse
 import csv
 import io
 import math
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlencode
@@ -18,6 +19,9 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PINNED_TIFF = ROOT / "data" / "source" / "sherman-island-3dep.tif"
+SOURCE_SHA256 = "b72541e52b17e0c67b2aea3c64c96ab4a44d5f2e53efbebc284517f4d777c64a"
+REPLAY_SHA256 = "cdaa12bed20a86263a69c4ccefa97580b7614cf5cabe298e3b0b58c13c216f1d"
 WIDTH = 200
 HEIGHT = 120
 MAX_TIFF_BYTES = 2 * 1024 * 1024
@@ -67,27 +71,53 @@ def write_atomically(path, payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=ROOT / ".cache" / "sherman-island.tif")
-    parser.add_argument("--output", type=Path, default=ROOT / "data" / "sherman-island.csv")
+    parser.add_argument("--cache", type=Path, help="Save the downloaded TIFF to this path in refresh mode")
+    parser.add_argument("--output", type=Path, help="Write the converted CSV to this path")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--from-tiff", type=Path, help="Convert an existing TIFF without network access")
-    source.add_argument("--refresh", action="store_true", help="Download a fresh TIFF instead of using the cache")
+    source.add_argument("--refresh", action="store_true", help="Download a new crop into separate files")
     args = parser.parse_args()
 
-    needs_download = args.from_tiff is None and (args.refresh or not args.cache.is_file())
-    if needs_download:
-        with urlopen(f"{SERVICE}?{urlencode(PARAMETERS)}", timeout=30) as response:
-            payload = response.read(MAX_TIFF_BYTES + 1)
+    if args.cache and not args.refresh:
+        parser.error("--cache applies only with --refresh.")
+    if args.refresh:
+        tiff_path = args.cache or ROOT / ".cache" / "sherman-island-fresh.tif"
+        output_path = args.output or ROOT / ".cache" / "sherman-island-fresh.csv"
     else:
-        with (args.from_tiff or args.cache).open("rb") as cached:
-            payload = cached.read(MAX_TIFF_BYTES + 1)
-    if len(payload) > MAX_TIFF_BYTES:
-        raise ValueError("TIFF exceeds the 2 MiB download limit")
+        tiff_path = args.from_tiff or PINNED_TIFF
+        stem = "replay" if tiff_path.resolve() == PINNED_TIFF.resolve() else "local"
+        output_path = args.output or ROOT / ".artifacts" / f"sherman-island-{stem}.csv"
 
-    result = to_csv(payload)
-    if needs_download:
-        write_atomically(args.cache, payload)
-    write_atomically(args.output, result)
+    pinned_path = PINNED_TIFF.resolve()
+    if output_path.resolve() in {pinned_path, tiff_path.resolve()}:
+        parser.error("Choose a CSV output path distinct from both TIFF paths.")
+    if args.refresh and tiff_path.resolve() == pinned_path:
+        parser.error("Choose a separate destination for the freshly downloaded TIFF.")
+
+    try:
+        if args.refresh:
+            with urlopen(f"{SERVICE}?{urlencode(PARAMETERS)}", timeout=30) as response:
+                payload = response.read(MAX_TIFF_BYTES + 1)
+        else:
+            with tiff_path.open("rb") as original:
+                payload = original.read(MAX_TIFF_BYTES + 1)
+        if len(payload) > MAX_TIFF_BYTES:
+            raise ValueError("TIFF exceeds the 2 MiB size limit.")
+
+        replay = not args.refresh and tiff_path.resolve() == pinned_path
+        if replay and sha256(payload).hexdigest() != SOURCE_SHA256:
+            raise ValueError("The bundled TIFF SHA-256 does not match the recorded source.")
+        result = to_csv(payload)
+        if replay and sha256(result).hexdigest() != REPLAY_SHA256:
+            raise ValueError("The replayed CSV SHA-256 does not match the recorded snapshot.")
+        if args.refresh:
+            write_atomically(tiff_path, payload)
+        write_atomically(output_path, result)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    if replay:
+        print("Verified the pinned TIFF and replayed CSV SHA-256 checksums.")
     print(f"Wrote {WIDTH} by {HEIGHT} elevation cells ({len(result):,} CSV bytes).")
 
 

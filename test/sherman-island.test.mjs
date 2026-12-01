@@ -8,6 +8,11 @@ const reference = JSON.parse(readFileSync(new URL('./fixtures/sherman-island-sci
 const csv = readFileSync(new URL('../data/sherman-island.csv', import.meta.url), 'utf8');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
+test('the exact Sherman Island source is bundled with its recorded SHA-256', () => {
+  const original = readFileSync(new URL('../data/source/sherman-island-3dep.tif', import.meta.url));
+  assert.equal(sha256(original), 'b72541e52b17e0c67b2aea3c64c96ab4a44d5f2e53efbebc284517f4d777c64a');
+});
+
 test('Sherman Island has the same masks and target thresholds as SciPy', () => {
   assert.equal(sha256(csv), reference.rasterSha256);
   const grid = parseGrid(csv);
