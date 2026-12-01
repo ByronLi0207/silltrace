@@ -4,15 +4,24 @@ import { dirname, join, sep } from 'node:path';
 
 const root = realpathSync(dirname(import.meta.dirname));
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303f\u31c0-\u31ef\ufe30-\ufe4f]/gu;
-const email = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/gi;
+const email = /[a-z0-9._%+-]+(?:\[bot\])?@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/gi;
 const allowedEmail = 'noreply@example.com';
-const homePath = ['', 'Users', ''].join('/').toLowerCase();
+const githubCommitIdentity = /^(?:author|committer) [^\r\n]* <((?:\d+\+)?[a-z0-9]+(?:-[a-z0-9]+)*(?:\[bot\])?@users\.noreply\.github\.com)> -?\d+ [+-]\d{4}$/dgim;
+const homePath = /\b[a-z]:[\\/]+users[\\/]+|(?:\bfile:(?:\/\/[^/\s]*)?\/+|(?<![\w./:\\])\/)(?:users|home)\//gi;
+const credentialSignatures = [
+  /\bgh[pousr]_[A-Za-z0-9]{36}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{82}\b/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+  /\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
+  /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,}\b/g,
+  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g,
+];
 const privateTerms = [...new Set((process.env.SILLTRACE_PRIVATE_TERMS ?? '')
   .split(/\r?\n/)
   .map((term) => term.trim().toLowerCase())
   .filter(Boolean))];
-const categories = ['CJK', 'Private path', 'Email', 'Private term'];
-const totals = [0, 0, 0, 0];
+const categories = ['CJK', 'Private path', 'Email', 'Private term', 'Credential signature'];
+const totals = categories.map(() => 0);
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const scannedBlobs = new Set();
 const scannedPaths = new Set();
@@ -39,13 +48,27 @@ function countSubstring(text, term) {
   return matches;
 }
 
-function scan(text, location) {
+function countEmails(text, commit) {
+  const allowedStarts = new Set();
+  if (commit) {
+    const header = text.split('\n\n', 1)[0];
+    for (const match of header.matchAll(githubCommitIdentity)) {
+      allowedStarts.add(match.indices[1][0]);
+    }
+  }
+  return Array.from(text.matchAll(email)).filter((match) => (
+    match[0].toLowerCase() !== allowedEmail && !allowedStarts.has(match.index)
+  )).length;
+}
+
+function scan(text, location, commit = false) {
   const lower = text.toLowerCase();
   const counts = [
     Array.from(text.matchAll(cjk)).length,
-    countSubstring(lower, homePath),
-    (text.match(email) ?? []).filter((address) => address.toLowerCase() !== allowedEmail).length,
+    Array.from(text.matchAll(homePath)).length,
+    countEmails(text, commit),
     privateTerms.reduce((total, term) => total + countSubstring(lower, term), 0),
+    credentialSignatures.reduce((total, pattern) => total + Array.from(text.matchAll(pattern)).length, 0),
   ];
   counts.forEach((count, index) => {
     totals[index] += count;
@@ -53,12 +76,12 @@ function scan(text, location) {
   });
 }
 
-function scanBytes(bytes, location) {
+function scanBytes(bytes, location, commit = false) {
   try {
     if (bytes.includes(0)) {
       binaryEntries += 1;
     } else {
-      scan(decoder.decode(bytes), location);
+      scan(decoder.decode(bytes), location, commit);
     }
   } catch (error) {
     if (error.code !== 'ERR_ENCODING_INVALID_ENCODED_DATA') throw error;
@@ -113,7 +136,7 @@ try {
 }
 const commits = git('rev-list', '--all', ...head).toString('utf8').trim().split('\n').filter(Boolean);
 for (const commit of commits) {
-  scanBytes(git('cat-file', 'commit', commit), 'Git commit ' + commit.slice(0, 12));
+  scanBytes(git('cat-file', 'commit', commit), 'Git commit ' + commit.slice(0, 12), true);
   for (const entry of gitRecords('ls-tree', '-r', '-z', commit)) {
     const separator = entry.indexOf('\t');
     const [, type, oid] = entry.slice(0, separator).split(' ');

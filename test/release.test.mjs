@@ -51,6 +51,14 @@ function git(root, ...args) {
   );
 }
 
+function runAudit(root, privateTerms = '') {
+  return spawnSync(process.execPath, ['scripts/audit.mjs'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, SILLTRACE_PRIVATE_TERMS: privateTerms },
+  });
+}
+
 test('build copies browser assets and drops stale or unrelated output', (t) => {
   const root = fixture(t, ['build.mjs']);
   writeSite(root);
@@ -93,16 +101,11 @@ test('preview serves relative assets at a repository subpath', async (t) => {
 
 test('audit scans unignored files and reachable history for private text', (t) => {
   const root = fixture(t, ['audit.mjs']);
-  const audit = (privateTerms = '') => spawnSync(process.execPath, ['scripts/audit.mjs'], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, SILLTRACE_PRIVATE_TERMS: privateTerms },
-  });
   git(root, 'init', '--quiet', '--template=');
   write(root, '.gitignore', 'ignored.txt\n');
   write(root, 'ignored.txt', String.fromCodePoint(0x4e00));
   write(root, 'good.txt', 'noreply@example.com');
-  const clean = audit();
+  const clean = runAudit(root);
   assert.equal(clean.status, 0, clean.stdout + clean.stderr);
   assert.match(clean.stdout, /CJK occurrences: 0/);
 
@@ -115,10 +118,83 @@ test('audit scans unignored files and reachable history for private text', (t) =
   write(root, 'bad.txt', 'clean');
   git(root, 'commit', '--quiet', '-am', 'Remove private content');
 
-  const dirty = audit(privateTerm.toUpperCase());
+  const dirty = runAudit(root, privateTerm.toUpperCase());
   assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
   for (const category of ['CJK', 'Private path', 'Email', 'Private term']) {
     assert.match(dirty.stdout, new RegExp(category + ' occurrences: 1'));
   }
   assert.equal(dirty.stdout.includes(privateTerm), false);
+});
+
+test('audit permits GitHub no-reply addresses only in commit identity fields', (t) => {
+  const root = fixture(t, ['audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  const domain = 'users.noreply.github.com';
+  const author = ['123456+fixture-user', domain].join('@');
+  const committer = ['fixture-user', domain].join('@');
+  git(root, '-c', `user.email=${committer}`, 'commit', '--quiet', '--allow-empty',
+    '--author', `Fixture Author <${author}>`, '-m', 'Add fixture using no-reply');
+  const clean = runAudit(root);
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.match(clean.stdout, /Email occurrences: 0/);
+
+  const bot = ['123456+fixture-helper[bot]', domain].join('@');
+  git(root, '-c', `user.email=${bot}`, 'commit', '--quiet', '--allow-empty',
+    '-m', 'Add fixture using bot no-reply');
+  const botCommit = runAudit(root);
+  assert.equal(botCommit.status, 0, botCommit.stdout + botCommit.stderr);
+
+  git(root, 'commit', '--quiet', '--allow-empty', '-m', 'Add a message body',
+    '-m', `author Fixture Author <${author}> 1760000000 +0000`);
+  write(root, 'address.txt', bot);
+  const dirty = runAudit(root);
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Email occurrences: 2/);
+  assert.equal(dirty.stdout.includes(author), false);
+  assert.equal(dirty.stdout.includes(bot), false);
+});
+
+test('audit recognizes desktop and Linux home paths alongside file URLs', (t) => {
+  const root = fixture(t, ['audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  const linux = ['', 'home', 'fixture-user', 'terrain.csv'].join('/');
+  const mac = ['', 'Users', 'fixture-user', 'terrain.csv'].join('/');
+  const windows = ['C:', 'Users', 'fixture-user', 'terrain.csv'].join('\\');
+  const windowsUrl = ['file://', 'D:', 'Users', 'fixture-user', 'terrain.csv'].join('/');
+  write(root, 'paths.txt', [
+    linux,
+    windows,
+    JSON.stringify(windows),
+    windowsUrl,
+    `file://${mac}`,
+    `file://localhost${linux}`,
+    ['https://example.org', 'home', 'page'].join('/'),
+    ['.', 'home', 'page'].join('/'),
+  ].join('\n'));
+  const dirty = runAudit(root);
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Private path occurrences: 6/);
+  assert.equal(dirty.stdout.includes('fixture-user'), false);
+});
+
+test('audit counts synthetic credential signatures without logging their values', (t) => {
+  const root = fixture(t, ['audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  const signatures = [
+    ['ghp_', 'A'.repeat(36)].join(''),
+    ['github_pat_', 'A'.repeat(82)].join(''),
+    ['AKIA', 'F'.repeat(16)].join(''),
+    ['sk_live_', 'X'.repeat(24)].join(''),
+    ['sk-proj-', 'A'.repeat(36)].join(''),
+    ['-----BEGIN', 'OPENSSH', 'PRIVATE', 'KEY-----'].join(' '),
+  ];
+  write(root, 'credentials.txt', signatures.join('\n'));
+  git(root, 'add', 'credentials.txt');
+  git(root, 'commit', '--quiet', '-m', 'Add synthetic credential signatures');
+  write(root, 'credentials.txt', 'ghp_placeholder\n' + ['pk_live_', 'Z'.repeat(24)].join(''));
+  git(root, 'commit', '--quiet', '-am', 'Remove synthetic credential signatures');
+  const dirty = runAudit(root);
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Credential signature occurrences: 6/);
+  for (const signature of signatures) assert.equal(dirty.stdout.includes(signature), false);
 });
