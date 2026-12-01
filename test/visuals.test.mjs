@@ -19,7 +19,7 @@ function canvasFixture(width = 320, height = 180) {
     closePath() {},
     stroke() { this.strokes.push({ color: this.strokeStyle, points: this.points }); },
     fill() {},
-    fillText(value, x, y) { this.text.push({ value, x, y }); },
+    fillText(value, x, y) { this.text.push({ value, x, y, align: this.textAlign }); },
     measureText(value) { return { width: String(value).length * 6 }; },
     setLineDash() {},
     arc(x, y) { this.circles.push([x, y]); },
@@ -90,6 +90,27 @@ test('coverage and profile axes distinguish narrow ranges at high elevations', (
       assert.equal(labels.at(-1), high);
     }
   }
+});
+
+test('a narrow coverage chart separates long endpoint labels without rounding either value', (t) => {
+  canvasEnvironment(t);
+  const low = 0.00012345678901234567;
+  const high = 0.0001234567890123457;
+  const bounds = [low, high];
+  const narrow = canvasFixture(258);
+  drawCoverage(narrow, {
+    elevationOrder: bounds, arrivalOrder: bounds, level: low, levelBounds: bounds,
+  });
+  const start = narrow.context.text.find(({ value }) => Number(value) === low);
+  const end = narrow.context.text.find(({ value }) => Number(value) === high);
+  assert.ok(start && end);
+  const startRight = start.x + narrow.context.measureText(start.value).width;
+  const endLeft = end.x - narrow.context.measureText(end.value).width;
+  assert.ok(startRight > endLeft, 'fixture has horizontally overlapping endpoints');
+  assert.ok(end.y - start.y >= 12, 'overlapping endpoints use separate text rows');
+  assert.equal(start.align, 'left');
+  assert.equal(end.align, 'right');
+  assert.ok(end.y < narrow.height);
 });
 
 test('subnormal spans produce two finite axes and preserve visible terrain colors', (t) => {

@@ -283,7 +283,13 @@ function drawAxes(view, limits, yTicks, xTicks) {
   const left = Math.max(46, ...yTicks.map(([, label]) => context.measureText(label).width + 12));
   const right = width - 12;
   const top = 12;
-  const bottom = height - 28;
+  const labelGap = 8;
+  const labelRow = 14;
+  const [lastValue, lastLabel] = xTicks.at(-1);
+  const endWidth = context.measureText(lastLabel).width;
+  const startWidth = context.measureText(xTicks[0][1]).width;
+  const separateEndpoints = xTicks.length > 1 && startWidth + endWidth + labelGap > right - left;
+  const bottom = height - labelRow * (separateEndpoints ? 3 : 2);
   const x = (value) => left + (right - left) * unitPosition(value, limits.x0, limits.x1);
   const y = (value) => bottom - (bottom - top) * unitPosition(value, limits.y0, limits.y1);
   context.lineWidth = 1;
@@ -298,19 +304,20 @@ function drawAxes(view, limits, yTicks, xTicks) {
     context.fillStyle = PLOT_COLORS.label;
     context.fillText(label, left - 7, y(value));
   }
-  const [lastValue, lastLabel] = xTicks.at(-1);
-  const lastLabelLeft = x(lastValue) - context.measureText(lastLabel).width;
+  const lastLabelLeft = x(lastValue) - endWidth;
   let previousRight = -Infinity;
   for (const [index, [value, label]] of xTicks.entries()) {
-    const position = x(value);
-    const labelWidth = context.measureText(label).width;
     const first = index === 0;
     const last = index === xTicks.length - 1;
+    if (separateEndpoints && !first && !last) continue;
+    const position = x(value);
+    const labelWidth = context.measureText(label).width;
     const labelLeft = first ? position : last ? position - labelWidth : position - labelWidth / 2;
     const labelRight = labelLeft + labelWidth;
-    if (!first && !last && (labelLeft < previousRight + 8 || labelRight > lastLabelLeft - 8)) continue;
+    if (!first && !last && (labelLeft < previousRight + labelGap || labelRight > lastLabelLeft - labelGap)) continue;
     context.textAlign = first ? 'left' : last ? 'right' : 'center';
-    context.fillText(label, position, bottom + 14);
+    const baseline = bottom + labelRow * (separateEndpoints && last ? 2 : 1);
+    context.fillText(label, position, baseline, Math.max(1, right - left));
     previousRight = labelRight;
   }
   return { x, y, top, bottom };
