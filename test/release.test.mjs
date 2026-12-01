@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -33,9 +34,17 @@ function write(root, path, text) {
 function writeSite(root) {
   write(root, 'index.html', '<link rel="stylesheet" href="./style.css">');
   write(root, 'style.css', 'html {}');
-  write(root, 'ui/app.mjs', 'export {};');
-  write(root, 'src/core.mjs', 'export {};');
-  write(root, 'data/sample.csv', '0,1\n2,3\n');
+  for (const module of [
+    'ui/app.mjs', 'ui/visuals.mjs', 'src/core.mjs', 'src/export.mjs', 'src/presets.mjs',
+    'src/raster-metadata.mjs', 'src/terrain-worker.mjs', 'src/worker-client.mjs',
+  ]) {
+    write(root, module, 'export {};');
+  }
+  write(root, 'data/sherman-island.csv', '0,1\n2,3\n');
+  write(root, 'data/sherman-island.grid.json', '{}');
+  write(root, 'data/README.md', 'Terrain provenance');
+  write(root, 'data/source/sherman-island-3dep.tif', Buffer.from([73, 73, 0]));
+  write(root, 'docs/silltrace.html', '<!doctype html><title>Offline workbench</title>');
 }
 
 function git(root, ...args) {
@@ -51,43 +60,74 @@ function git(root, ...args) {
   );
 }
 
-function runAudit(root, privateTerms = '') {
-  return spawnSync(process.execPath, ['scripts/audit.mjs'], {
+function runAudit(root, privateTerms = '', ...options) {
+  return spawnSync(process.execPath, ['scripts/audit.mjs', ...options], {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, SILLTRACE_PRIVATE_TERMS: privateTerms },
   });
 }
 
-test('build copies browser assets and drops stale or unrelated output', (t) => {
+test('build publishes listed assets and excludes unlisted local and ignored inputs', (t) => {
   const root = fixture(t, ['build.mjs']);
+  git(root, 'init', '--quiet', '--template=');
   writeSite(root);
+  write(root, '.gitignore', '/data/private.csv\n/dist/\n');
   write(root, 'dist/stale.txt', 'old output');
+  write(root, 'data/private.csv', '1,2,3');
+  write(root, 'data/field-notes.json', '{"notes":"fixture"}');
   write(root, 'data/.hidden.json', '{}');
   write(root, 'data/secret.env', 'fixture');
   write(root, 'README.md', 'repository readme');
   execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
 
-  for (const path of ['index.html', 'style.css', 'ui/app.mjs', 'src/core.mjs', 'data/sample.csv']) {
+  for (const path of ['index.html', 'style.css', 'ui/app.mjs', 'src/core.mjs', 'data/sherman-island.csv']) {
     assert.equal(readFileSync(join(root, 'dist', path), 'utf8'), readFileSync(join(root, path), 'utf8'));
   }
   assert.deepEqual(readFileSync(join(root, 'dist/.nojekyll')), Buffer.alloc(0));
-  for (const path of ['stale.txt', 'data/.hidden.json', 'data/secret.env', 'README.md']) {
+  for (const path of [
+    'stale.txt', 'data/private.csv', 'data/field-notes.json', 'data/.hidden.json', 'data/secret.env', 'README.md',
+  ]) {
     assert.equal(existsSync(join(root, 'dist', path)), false, path);
   }
 });
 
-test('preview serves relative assets at a repository subpath', async (t) => {
-  const root = fixture(t, ['build.mjs', 'serve.mjs']);
+test('a rebuild missing a required asset leaves the previous release intact', (t) => {
+  const root = fixture(t, ['build.mjs']);
   writeSite(root);
+  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
+
+  write(root, 'index.html', '<title>New preview</title>');
+  rmSync(join(root, 'data/sherman-island.grid.json'));
+  const rebuild = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: root, encoding: 'utf8' });
+  assert.equal(rebuild.status, 1, rebuild.stdout + rebuild.stderr);
+  assert.match(readFileSync(join(root, 'dist/index.html'), 'utf8'), /stylesheet/);
+  assert.equal(readFileSync(join(root, 'dist/data/sherman-island.grid.json'), 'utf8'), '{}');
+  assert.deepEqual(readdirSync(join(root, '.artifacts')), []);
+});
+
+async function startPreview(t, root) {
   const child = spawn(process.execPath, ['scripts/serve.mjs', '--port', '0', '--base', '/silltrace/'], {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => child.kill());
+  async function stop() {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, 'exit', { signal: AbortSignal.timeout(4000) });
+    child.kill();
+    await exited;
+  }
+  t.after(stop);
   const [data] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(4000) });
   const base = data.toString().match(/http:\/\/127\.0\.0\.1:\d+\/silltrace\//)?.[0];
   assert.ok(base, data.toString());
+  return { base, stop };
+}
+
+test('preview serves relative assets at a repository subpath', async (t) => {
+  const root = fixture(t, ['build.mjs', 'serve.mjs']);
+  writeSite(root);
+  const { base } = await startPreview(t, root);
   const response = await fetch(base);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /^text\/html\b/);
@@ -97,6 +137,69 @@ test('preview serves relative assets at a repository subpath', async (t) => {
   assert.match(module.headers.get('content-type'), /javascript/);
   assert.equal((await fetch(new URL('../ui/app.mjs', base))).status, 404);
   assert.equal((await fetch(new URL('style.css', base), { method: 'HEAD' })).status, 200);
+});
+
+test('simultaneous previews serve independent snapshots and leave the release alone', async (t) => {
+  const root = fixture(t, ['build.mjs', 'serve.mjs']);
+  writeSite(root);
+  write(root, 'dist/index.html', '<title>Published</title>');
+  const first = await startPreview(t, root);
+  write(root, 'index.html', '<title>New preview</title>');
+  const second = await startPreview(t, root);
+  assert.match(await (await fetch(first.base)).text(), /stylesheet/);
+  assert.match(await (await fetch(second.base)).text(), /New preview/);
+  assert.match(readFileSync(join(root, 'dist/index.html'), 'utf8'), /Published/);
+  await first.stop();
+  assert.match(await (await fetch(second.base)).text(), /New preview/);
+  await second.stop();
+  assert.deepEqual(readdirSync(join(root, '.artifacts')), []);
+});
+
+test('publish audit checks the built release and rejects unlisted artifact paths', (t) => {
+  const root = fixture(t, ['build.mjs', 'audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  writeSite(root);
+  write(root, '.gitignore', '/dist/\n/.artifacts/\n');
+  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
+  const clean = runAudit(root, '', '--dist');
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.match(clean.stdout, /Published artifact files scanned: 16/);
+
+  write(root, 'dist/data/local.json', '{}');
+  const unexpected = runAudit(root, '', '--dist');
+  assert.equal(unexpected.status, 1, unexpected.stdout + unexpected.stderr);
+  assert.match(unexpected.stdout, /Unexpected published artifact/);
+});
+
+test('publish audit detects private text and modified bytes in a listed artifact', (t) => {
+  const root = fixture(t, ['build.mjs', 'audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  writeSite(root);
+  write(root, '.gitignore', '/dist/\n/.artifacts/\n');
+  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
+  const email = ['fixture', 'example.org'].join('@');
+  write(root, 'dist/data/sherman-island.csv', email);
+  const tampered = runAudit(root, '', '--dist');
+  assert.equal(tampered.status, 1, tampered.stdout + tampered.stderr);
+  assert.match(tampered.stdout, /does not match its source/);
+  assert.match(tampered.stdout, /Email occurrences: 1/);
+  assert.equal(tampered.stdout.includes(email), false);
+});
+
+test('publish audit scans text embedded inside the standalone workbench', (t) => {
+  const root = fixture(t, ['build.mjs', 'audit.mjs']);
+  git(root, 'init', '--quiet', '--template=');
+  writeSite(root);
+  write(root, '.gitignore', '/dist/\n/.artifacts/\n');
+  const syntheticAddress = ['fixture', 'example.org'].join('@');
+  const dataUrl = 'data:text/javascript;base64,' + Buffer.from(syntheticAddress).toString('base64');
+  write(root, 'docs/silltrace.html', '<script type="module" src="' + dataUrl + '"></script>');
+  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
+
+  const dirty = runAudit(root, '', '--dist');
+  assert.equal(dirty.status, 1, dirty.stdout + dirty.stderr);
+  assert.match(dirty.stdout, /Email occurrences: 1/);
+  assert.equal(dirty.stdout.includes(syntheticAddress), false);
 });
 
 test('audit scans unignored files and reachable history for private text', (t) => {

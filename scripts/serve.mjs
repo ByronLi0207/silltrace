@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { buildSite } from './build.mjs';
+import { buildPreview } from './build.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -28,7 +29,19 @@ if (!/^(?:\/[a-z0-9_-]+)*\/$/i.test(base)) {
   throw new Error('Use a base path such as / or /silltrace/.');
 }
 
-const output = buildSite();
+let output;
+let server;
+process.once('exit', () => {
+  if (output) rmSync(output, { recursive: true, force: true });
+});
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.once(signal, () => {
+    process.exitCode = code;
+    server?.close();
+    server?.closeAllConnections();
+  });
+}
+output = buildPreview();
 const host = '127.0.0.1';
 const contentTypes = new Map([
   ['.css', 'text/css; charset=utf-8'],
@@ -50,7 +63,7 @@ const contentTypes = new Map([
   ['.woff2', 'font/woff2'],
 ]);
 
-const server = createServer(async (request, response) => {
+server = createServer(async (request, response) => {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405, { Allow: 'GET, HEAD' }).end();
     return;

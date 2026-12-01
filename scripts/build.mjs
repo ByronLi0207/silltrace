@@ -1,58 +1,128 @@
 import {
   copyFileSync,
-  existsSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = dirname(import.meta.dirname);
-const browserTypes = new Set([
-  '.css', '.csv', '.gif', '.geojson', '.jpeg', '.jpg', '.js', '.json',
-  '.mjs', '.png', '.svg', '.tsv', '.webp', '.woff2',
-]);
-const dataDownloads = new Set([join('data', 'README.md'), join('data', 'source', 'sherman-island-3dep.tif')]);
+const root = realpathSync(dirname(import.meta.dirname));
+const dist = join(root, 'dist');
 
-function assetsIn(path) {
-  if (!lstatSync(join(root, path)).isDirectory()) {
-    throw new Error('Expected a browser asset directory at ' + path);
+export const publishFiles = new Map([
+  ['index.html', 'index.html'],
+  ['style.css', 'style.css'],
+  ['ui/app.mjs', 'ui/app.mjs'],
+  ['ui/visuals.mjs', 'ui/visuals.mjs'],
+  ['src/core.mjs', 'src/core.mjs'],
+  ['src/export.mjs', 'src/export.mjs'],
+  ['src/presets.mjs', 'src/presets.mjs'],
+  ['src/raster-metadata.mjs', 'src/raster-metadata.mjs'],
+  ['src/terrain-worker.mjs', 'src/terrain-worker.mjs'],
+  ['src/worker-client.mjs', 'src/worker-client.mjs'],
+  ['data/README.md', 'data/README.md'],
+  ['data/sherman-island.csv', 'data/sherman-island.csv'],
+  ['data/sherman-island.grid.json', 'data/sherman-island.grid.json'],
+  ['data/source/sherman-island-3dep.tif', 'data/source/sherman-island-3dep.tif'],
+  ['silltrace.html', 'docs/silltrace.html'],
+  ['.nojekyll', null],
+]);
+
+export function publishSource(source) {
+  const path = join(root, source);
+  try {
+    if (lstatSync(path).isFile() && realpathSync(path) === path) return path;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
   }
-  return readdirSync(join(root, path), { withFileTypes: true }).flatMap((entry) => {
-    if (entry.name.startsWith('.')) return [];
-    const child = join(path, entry.name);
-    if (entry.isDirectory()) return assetsIn(child);
-    if (!entry.isFile()) return [];
-    return browserTypes.has(extname(entry.name)) || dataDownloads.has(child)
-      ? [child]
-      : [];
-  });
+  throw new Error('Expected a regular publish source: ' + source);
+}
+
+function artifactsDirectory() {
+  const directory = join(root, '.artifacts');
+  mkdirSync(directory, { recursive: true });
+  if (realpathSync(directory) !== directory) throw new Error('Expected a local .artifacts directory.');
+  return directory;
+}
+
+function populate(output) {
+  for (const [relative, source] of publishFiles) {
+    const destination = join(output, relative);
+    mkdirSync(dirname(destination), { recursive: true });
+    if (source === null) {
+      writeFileSync(destination, '');
+    } else {
+      copyFileSync(publishSource(source), destination);
+    }
+  }
+}
+
+function movePreviousOutput(backup) {
+  try {
+    if (!lstatSync(dist).isDirectory()) throw new Error('Expected a regular dist directory.');
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  renameSync(dist, backup);
+  return true;
 }
 
 export function buildSite() {
-  const entryFiles = ['index.html', 'style.css'];
-  for (const file of entryFiles) {
-    if (!lstatSync(join(root, file)).isFile()) {
-      throw new Error('Expected a browser entry file at ' + file);
+  const artifacts = artifactsDirectory();
+  const lock = join(artifacts, 'build.lock');
+  try {
+    mkdirSync(lock);
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    throw new Error('The dist build is locked. Retry after the other build finishes.');
+  }
+  let scratch;
+  let preserveBackup = false;
+  try {
+    scratch = mkdtempSync(join(artifacts, 'build-'));
+    const staged = join(scratch, 'site');
+    const backup = join(scratch, 'previous');
+    populate(staged);
+    const hasPrevious = movePreviousOutput(backup);
+    try {
+      renameSync(staged, dist);
+    } catch (error) {
+      if (hasPrevious) {
+        try {
+          renameSync(backup, dist);
+        } catch (rollbackError) {
+          preserveBackup = true;
+          throw new AggregateError([error, rollbackError], 'The previous release remains in ' + backup);
+        }
+      }
+      throw error;
+    }
+    return dist;
+  } finally {
+    try {
+      if (scratch && !preserveBackup) rmSync(scratch, { recursive: true, force: true });
+    } finally {
+      rmdirSync(lock);
     }
   }
-  const files = [...entryFiles, ...['ui', 'src', 'data'].flatMap(assetsIn)];
-  const output = join(root, 'dist');
-  rmSync(output, { recursive: true, force: true });
-  for (const file of files) {
-    const destination = join(output, file);
-    mkdirSync(dirname(destination), { recursive: true });
-    copyFileSync(join(root, file), destination);
+}
+
+export function buildPreview() {
+  const output = mkdtempSync(join(artifactsDirectory(), 'preview-'));
+  try {
+    populate(output);
+    return output;
+  } catch (error) {
+    rmSync(output, { recursive: true, force: true });
+    throw error;
   }
-  const offlineBundle = join(root, 'docs', 'silltrace.html');
-  if (existsSync(offlineBundle) && lstatSync(offlineBundle).isFile()) {
-    copyFileSync(offlineBundle, join(output, 'silltrace.html'));
-  }
-  writeFileSync(join(output, '.nojekyll'), '');
-  return output;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

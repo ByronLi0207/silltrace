@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, join, posix, sep } from 'node:path';
+import { parseArgs } from 'node:util';
 
 const root = realpathSync(dirname(import.meta.dirname));
+const { values } = parseArgs({ options: { dist: { type: 'boolean' } } });
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303f\u31c0-\u31ef\ufe30-\ufe4f]/gu;
 const email = /[a-z0-9._%+-]+(?:\[bot\])?@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/gi;
 const allowedEmail = 'noreply@example.com';
@@ -80,17 +82,25 @@ function scan(text, location, commit = false) {
   });
 }
 
-function scanBytes(bytes, location, commit = false) {
+function invalid(message) {
+  invalidEntries += 1;
+  console.log(message);
+}
+
+function scanBytes(bytes, location, commit = false, textRequired = false) {
+  let text;
   try {
-    if (bytes.includes(0)) {
-      binaryEntries += 1;
-    } else {
-      scan(decoder.decode(bytes), location, commit);
-    }
+    if (!bytes.includes(0)) text = decoder.decode(bytes);
   } catch (error) {
     if (error.code !== 'ERR_ENCODING_INVALID_ENCODED_DATA') throw error;
-    binaryEntries += 1;
   }
+  if (text === undefined) {
+    binaryEntries += 1;
+    if (textRequired) invalid('Expected UTF-8 text at ' + location);
+  } else {
+    scan(text, location, commit);
+  }
+  return text;
 }
 
 function scanPath(path) {
@@ -106,6 +116,64 @@ function scanBlob(oid) {
   scanBytes(git('cat-file', 'blob', oid), 'Git blob ' + oid.slice(0, 12));
 }
 
+async function scanPublishedArtifacts() {
+  const output = join(root, 'dist');
+  let metadata;
+  try {
+    metadata = lstatSync(output);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (!metadata?.isDirectory()) {
+    invalid('Expected a built dist directory. Run npm run build before the publish audit.');
+    return;
+  }
+
+  const { publishFiles, publishSource } = await import('./build.mjs');
+  const remaining = new Map(publishFiles);
+  const directories = new Set();
+  for (const path of publishFiles.keys()) {
+    for (let parent = posix.dirname(path); parent !== '.'; parent = posix.dirname(parent)) {
+      directories.add(parent);
+    }
+  }
+
+  let visited = 0;
+  let files = 0;
+  function visit(directory) {
+    for (const entry of readdirSync(join(output, directory), { withFileTypes: true })) {
+      const path = directory ? directory + '/' + entry.name : entry.name;
+      visited += 1;
+      const location = 'published entry #' + visited;
+      scan(path, location + ' path');
+      if (entry.isDirectory() && directories.has(path)) {
+        visit(path);
+        continue;
+      }
+      if (!entry.isFile() || !remaining.has(path)) {
+        invalid('Unexpected published artifact at ' + location);
+        continue;
+      }
+
+      const source = remaining.get(path);
+      remaining.delete(path);
+      files += 1;
+      const bytes = readFileSync(join(output, path));
+      const original = source === null ? Buffer.alloc(0) : readFileSync(publishSource(source));
+      if (!bytes.equals(original)) invalid('Published artifact does not match its source: ' + path);
+      const text = scanBytes(bytes, location, false, !path.endsWith('.tif'));
+      if (path === 'silltrace.html' && text !== undefined) {
+        for (const [, base64] of text.matchAll(/data:text\/(?:javascript|plain);base64,([a-z0-9+/]+=*)/gi)) {
+          scanBytes(Buffer.from(base64, 'base64'), location + ' embedded text', false, true);
+        }
+      }
+    }
+  }
+  visit('');
+  for (const path of remaining.keys()) invalid('Missing published artifact: ' + path);
+  console.log('Published artifact files scanned: ' + files);
+}
+
 const paths = [...new Set(gitRecords('ls-files', '-z', '--cached', '--others', '--exclude-standard'))];
 for (const [index, path] of paths.entries()) {
   scanPath(path);
@@ -118,8 +186,7 @@ for (const [index, path] of paths.entries()) {
     } else if (metadata.isFile() && realpathSync(absolute).startsWith(root + sep)) {
       scanBytes(readFileSync(absolute), location);
     } else {
-      invalidEntries += 1;
-      console.log('Unexpected file type or repository-external path at ' + location);
+      invalid('Unexpected file type or repository-external path at ' + location);
     }
   } catch (error) {
     // The index scan below covers tracked files deleted from the worktree.
@@ -149,6 +216,7 @@ for (const commit of commits) {
   }
 }
 
+if (values.dist) await scanPublishedArtifacts();
 console.log('Worktree entries scanned: ' + paths.length);
 console.log('Git commits scanned: ' + commits.length);
 console.log('Git index and history blobs scanned: ' + scannedBlobs.size);
