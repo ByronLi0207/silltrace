@@ -27,6 +27,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci --offline
       - run: npm test
+      - run: python3 -B test/fetch_sherman_island_test.py
       - run: npm run demo
       - run: npm run bundle -- --check
       - run: npm run build
@@ -52,4 +53,21 @@ jobs:
       - run: npm --prefix tools/browser ci --no-audit --no-fund --ignore-scripts
       - if: matrix.engine == 'firefox'
         run: npm --prefix tools/browser exec -- playwright-core install --with-deps firefox
+      - run: npm --prefix tools/browser test
+
+  browser-macos-firefox:
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      SILLTRACE_BROWSER_ENGINE: firefox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm --prefix tools/browser ci --no-audit --no-fund --ignore-scripts
+      - run: npm --prefix tools/browser exec -- playwright-core install firefox
       - run: npm --prefix tools/browser test

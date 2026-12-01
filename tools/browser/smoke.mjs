@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
@@ -11,6 +11,7 @@ import { chromium, firefox } from 'playwright-core';
 
 const root = resolve(import.meta.dirname, '../..');
 const screenshotDir = process.env.SILLTRACE_BROWSER_SCREENSHOTS;
+const desktopViewport = { width: 1440, height: 1200 };
 const engine = process.env.SILLTRACE_BROWSER_ENGINE ?? 'chromium';
 const browserTypes = { chromium, firefox };
 if (!Object.hasOwn(browserTypes, engine)) throw new Error('Choose the chromium or firefox browser engine.');
@@ -57,14 +58,72 @@ async function importCsv(page, name, csv) {
 }
 
 async function capture(page, filename) {
-  if (screenshotDir) {
-    await mkdir(screenshotDir, { recursive: true });
-    const height = await page.locator('.workspace').evaluate((element) => (
-      Math.ceil(element.getBoundingClientRect().bottom + window.scrollY + 9)
-    ));
-    await page.setViewportSize({ width: 1440, height });
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: join(screenshotDir, filename), animations: 'disabled' });
+  if (!screenshotDir) return;
+  await mkdir(screenshotDir, { recursive: true });
+  assert.deepEqual(page.viewportSize(), desktopViewport);
+  const layout = await page.evaluate(async () => {
+    await document.fonts.ready;
+    document.activeElement?.blur();
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const height = Math.ceil(document.querySelector('.workspace').getBoundingClientRect().bottom + 9);
+    const controls = ['header', '.map-toolbar', '.neighbors', '#profile-title', '#profile-chart', '#profile-note'];
+    const clipped = controls.filter((selector) => {
+      const bounds = document.querySelector(selector).getBoundingClientRect();
+      return bounds.top < 0 || bounds.bottom > height || bounds.height === 0;
+    });
+    return { height, scroll: window.scrollY, clipped };
+  });
+  assert.equal(layout.scroll, 0);
+  assert.deepEqual(layout.clipped, [], 'workbench capture must show all controls and the route profile');
+  assert.ok(layout.height <= desktopViewport.height, 'workbench fits in the fixed screenshot viewport');
+  await page.screenshot({
+    path: join(screenshotDir, filename), animations: 'disabled',
+    clip: { x: 0, y: 0, width: desktopViewport.width, height: layout.height },
+  });
+}
+
+async function launchWithProfile(scratch) {
+  const profile = join(scratch, 'profile');
+  await mkdir(profile, { mode: 0o700 });
+  const executablePath = process.env.SILLTRACE_CHROME_EXECUTABLE;
+  const chrome = executablePath ? { executablePath } : { channel: 'chrome' };
+  const browserOptions = engine === 'chromium'
+    ? { ...chrome, args: ['--disable-gpu', '--disable-background-networking'] }
+    : {};
+  if (engine === 'firefox' && process.platform === 'darwin') {
+    // Gecko also looks up per-user app data outside -profile. Give the test a
+    // disposable root so it never uses the real Firefox application directory.
+    const appData = join(scratch, 'firefox-app-data');
+    const folders = ['Desktop', 'Documents', 'Downloads', 'Library/Application Support', 'Library/Caches'];
+    for (const folder of folders) {
+      // macOS adds a delete-denying ACL when it creates special folders itself.
+      await mkdir(join(appData, folder), { recursive: true, mode: 0o700 });
+    }
+    browserOptions.env = { ...process.env, CFFIXED_USER_HOME: appData };
+  }
+  let context;
+  try {
+    context = await browserTypes[engine].launchPersistentContext(profile, {
+      ...browserOptions,
+      timeout: 15_000,
+      headless: true,
+      viewport: desktopViewport,
+      acceptDownloads: true,
+      downloadsPath: scratch,
+    });
+    const probe = await context.newPage();
+    await probe.goto('about:blank', { timeout: 5000 });
+    const userAgent = await probe.evaluate(() => navigator.userAgent);
+    console.log(`Profile launch probe passed (${process.platform} ${process.arch}, ${relative(root, profile)}). ${userAgent}`);
+    await probe.close();
+    return context;
+  } catch (cause) {
+    await context?.close().catch(() => {});
+    const hint = engine === 'firefox'
+      ? 'Install the pinned Firefox with npm --prefix tools/browser exec -- playwright-core install firefox.'
+      : 'Install desktop Chrome or set SILLTRACE_CHROME_EXECUTABLE to an installed Chrome binary.';
+    throw new Error(`Browser profile launch failed for ${engine} on ${process.platform} ${process.arch}. Profile: ${relative(root, profile)}. ${hint}`, { cause });
   }
 }
 
@@ -87,15 +146,7 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
 
   const url = await previewAddress(preview);
   const origin = new URL(url).origin;
-  const executablePath = engine === 'chromium' ? process.env.SILLTRACE_CHROME_EXECUTABLE : undefined;
-  const chrome = executablePath ? { executablePath } : { channel: 'chrome' };
-  const context = await browserTypes[engine].launchPersistentContext(join(scratch, 'profile'), {
-    ...(engine === 'chromium' ? { ...chrome, args: ['--disable-gpu', '--disable-background-networking'] } : {}),
-    headless: true,
-    viewport: { width: 1440, height: 1054 },
-    acceptDownloads: true,
-    downloadsPath: scratch,
-  });
+  const context = await launchWithProfile(scratch);
   await context.addInitScript(() => {
     const prototype = CanvasRenderingContext2D.prototype;
     const clearRect = prototype.clearRect;
@@ -193,6 +244,7 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await terrain.press('ArrowRight');
       await expectText(page, '#cell-coordinates', '(2, 0)');
       await expectText(page, '#threshold-value', '4 units');
+      await expectText(page, '#selection-status', 'No source is assigned to this cell.');
       const level = page.locator('#level-number');
       await level.fill('2.5');
       await level.press('Tab');
@@ -200,6 +252,10 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await terrain.press('Enter');
       await expectText(page, '#notice', '2 active sources');
       await expectText(page, '#threshold-value', '1 units');
+      await expectText(page, '#selection-status', 'This cell is an active source.');
+      await page.locator('#active-source-summary').click();
+      await expectText(page, '#active-source-coordinates', '(0, 0), (2, 0)');
+      assert.equal(await page.locator('#active-source-coordinates').isVisible(), true);
 
       const presets = page.locator('#terrain-select');
       await presets.selectOption('basin');
@@ -236,18 +292,32 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       const attach = (value) => page.locator('#metadata-input').setInputFiles({
         name: 'terrain.grid.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
       });
+      const initialLevel = await page.locator('#level-number').inputValue();
+      const exportMetadata = async () => {
+        const exported = page.waitForEvent('download');
+        await page.locator('#export-metadata-button').click();
+        const file = await exported;
+        assert.equal(file.suggestedFilename(), 'silltrace-custom.grid.json');
+        return JSON.parse(await readFile(await file.path(), 'utf8'));
+      };
       await attach(metadata);
       await expectText(page, '#notice', 'GIS metadata attached');
       await expectText(page, '#metadata-status', 'EPSG:32610');
+      await expectText(page, '#metadata-status', 'CSV checksum verified');
+      await expectText(page, '#cell-coordinates', '(1, 1)');
+      assert.equal(await page.locator('#level-number').inputValue(), initialLevel);
+      assert.equal(await page.getByRole('radio', { name: '4 neighbors', exact: true }).isChecked(), true);
+      await page.locator('#restore-scenario-button').click();
       await expectText(page, '#cell-coordinates', '(2, 0)');
-      const exported = page.waitForEvent('download');
-      await page.locator('#export-metadata-button').click();
-      const file = await exported;
-      assert.equal(file.suggestedFilename(), 'silltrace-custom.grid.json');
-      assert.deepEqual(JSON.parse(await readFile(await file.path(), 'utf8')), metadata);
+      assert.equal(await page.locator('#level-number').inputValue(), '3');
+      assert.equal(await page.getByRole('radio', { name: '8 neighbors', exact: true }).isChecked(), true);
+      assert.deepEqual(await exportMetadata(), metadata);
       await attach({ ...metadata, csvSha256: 'a'.repeat(64) });
       await expectText(page, '#notice', 'checksum does not match');
-      await expectText(page, '#metadata-status', 'EPSG:32610');
+      await expectText(page, '#metadata-status', 'CSV checksum verified');
+      await attach({ ...metadata, csvSha256: null });
+      await expectText(page, '#metadata-status', 'Dimensions only');
+      assert.deepEqual(await exportMetadata(), { ...metadata, csvSha256: null });
     });
 
     await scenario('the inspector preserves adjacent large input elevations', async (page) => {
@@ -312,6 +382,24 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
         document.documentElement.clientWidth, document.documentElement.scrollWidth,
       ]);
       assert.deepEqual(widths, [320, 320]);
+    });
+
+    await scenario('a 320px viewport separates overlapping coverage endpoint labels', async (page) => {
+      await page.setViewportSize({ width: 320, height: 830 });
+      const low = '0.00012345678901234567';
+      const high = '0.0001234567890123457';
+      await importCsv(page, 'close-endpoints.csv', low + ',' + high + '\n');
+      await expectText(page, '#level-max', high + ' units');
+      await page.waitForFunction(([low, high]) => {
+        const values = chartLabels['coverage-chart']?.map(({ text }) => Number(text.replace('−', '-')));
+        return values?.includes(Number(low)) && values.includes(Number(high));
+      }, [low, high]);
+      const labels = await page.evaluate(([low, high]) => {
+        const wanted = [Number(low), Number(high)];
+        return chartLabels['coverage-chart'].filter(({ text }) => wanted.includes(Number(text.replace('−', '-'))));
+      }, [low, high]);
+      assert.equal(labels.length, 2);
+      assert.notEqual(labels[0].y, labels[1].y);
     });
 
     await scenario('the downloadable HTML runs both terrains directly from disk', async (page) => {
