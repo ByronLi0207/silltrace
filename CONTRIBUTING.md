@@ -8,7 +8,7 @@ npm test
 npm run demo
 npm run bundle -- --check
 npm run build
-npm run audit
+npm run audit -- --dist
 ```
 
 Preview the GitHub Pages project path locally.
@@ -18,6 +18,8 @@ npm start -- --base /silltrace/
 ```
 
 The preview prints its loopback URL. Keep calculations in `src/` usable from both a browser and Node. For algorithm changes, include a small case that can be checked by hand or by independent fixed-level reachability.
+
+Each preview serves its own build snapshot. Run `npm run build` to generate the publishable `dist/` directory, then audit the exact output before distribution. Add new public assets to the build manifest.
 
 Regenerate `docs/silltrace.html` with `npm run bundle` when the workbench, bundled data, or data guide changes. The check compares the generated HTML with the committed download. Keep the generated file and its source changes in the same release.
 
@@ -29,6 +31,12 @@ npm --prefix tools/browser test
 ```
 
 Set `SILLTRACE_CHROME_EXECUTABLE` to the browser executable if Chrome is installed in a custom location.
+
+The smoke suite exercises import, adjacency, and export on a 500 by 500 raster. On Chrome, enable the benchmark to compare worker and main-thread runs and print elapsed times and long tasks. The benchmark also checks that both paths export identical bytes.
+
+```sh
+SILLTRACE_BENCHMARK=1 npm --prefix tools/browser test
+```
 
 For Firefox, install the pinned Playwright browser and select that engine. On a minimal Linux installation, add `--with-deps` to the browser installation command.
 

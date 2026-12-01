@@ -6,9 +6,11 @@
 
 Save the standalone HTML file, then open it in Chrome or Firefox. It includes both terrain examples and runs without Node.js or a web server.
 
-![Silltrace running on Twin Basin at 5.8 m. Teal cells connect to the source on the left. The amber basin on the right lies below that level but remains isolated. A dashed route crosses the controlling spill cell at 6.719 m.](docs/workbench.png)
+![Silltrace running on Twin Basin at 5.8 m. Teal cells connect to the source on the left. The amber basin on the right lies below that level but remains isolated. A dashed route crosses a spill cell at the 6.719 m threshold.](docs/workbench.png)
 
-At **5.800 m**, Twin Basin has **2,714** low cells that an elevation-only map would color as water even though they have no connected route to the source at that level. Select the interior cell at **(144, 58)** to see its threshold of **6.719 m** and trace a route through **(93, 55)**. Use **Set water to spill level** to see the basin connect.
+1. Open the workbench and choose **Twin Basin**. At **5.800 m**, the amber area accounts for **2,714** low, isolated cells.
+2. Inspect the selected cell at **(144, 58)**. Its route crosses **(93, 55)** at the **6.719 m** threshold.
+3. Select **Set water to spill level**. The target connects, and the inspector reports **11,504** connected cells.
 
 <details>
 <summary>See the basin connect at 6.719 m</summary>
@@ -33,7 +35,7 @@ Open the loopback address printed in the terminal. The preview tries port 4173 a
 
 Twin Basin loads by default. Change the water level, switch to **Elevation only** to compare the naïve threshold, or choose **Sherman Island** to explore real terrain. Click the map or enter a column and row to inspect a cell. Zoom follows the selected cell. Use **Edit sources** to add or remove sources and **Active sources** to inspect their coordinates. On the keyboard, focus the map and use the arrow keys and Enter.
 
-For the offline install check and automated tests, run these commands in the same checkout.
+Install Git for the repository tests. Run the offline install check and Node tests in the same checkout. [Browser and Python tests](CONTRIBUTING.md)
 
 ```sh
 npm ci --offline
@@ -59,13 +61,22 @@ Twin Basin is an original synthetic raster. Sherman Island is a public-domain U.
 
 At **2.000 m** on Sherman Island, the neighbor rule changes whether the selected cell connects. The same water level connects **9,562** cells with four neighbors and **23,415** with eight. With four neighbors, another **13,853** low cells remain isolated.
 
-| Four neighbors at 2.000 m | Eight neighbors at 2.000 m |
-| --- | --- |
-| [![Four-neighbor Sherman Island workbench, with an isolated target and the complete route profile](docs/sherman-four.png)](docs/sherman-four.png) | [![Eight-neighbor Sherman Island workbench, with a connected target and the complete route profile](docs/sherman-eight.png)](docs/sherman-eight.png) |
+<details>
+<summary>Compare the Sherman Island maps at 2.000 m</summary>
+
+**Four neighbors** · 9,562 connected cells
+
+![Four-neighbor Sherman Island workbench, with an isolated target and the complete route profile](docs/sherman-four.png)
+
+**Eight neighbors** · 23,415 connected cells
+
+![Eight-neighbor Sherman Island workbench, with a connected target and the complete route profile](docs/sherman-eight.png)
+
+</details>
 
 ## Use your own grid
 
-Choose **Import CSV** and provide an unquoted numeric matrix with no header. One line represents one row. Use a period for decimals, a comma between fields, and `NA` or a blank field for missing data. The import accepts up to 8 MiB, 250,000 cells, and 1,000 rows or columns. Valid elevations are finite and between -1 billion and 1 billion. A single final line ending is ignored. For an entirely missing row, write the correct number of fields explicitly so the row width is unambiguous.
+Choose **Import CSV** and provide an unquoted numeric matrix with no header. One line represents one row. Use a period for decimals, a comma between fields, and `NA` or a blank field for missing data. The import accepts up to 8 MiB, 250,000 cells, and 1,000 rows or columns. A grid needs at least one finite elevation between -1 billion and 1 billion. Each successful import replaces the previous custom raster. A single final line ending is ignored. For an entirely missing row, write the correct number of fields explicitly so the row width is unambiguous.
 
 ```csv
 0,4,1
@@ -78,6 +89,8 @@ The browser selects the first lowest valid cell as the initial source. Set addit
 For an affine GeoTIFF, convert an elevation band to a headerless matrix and request the optional `.grid.json` sidecar. Import the CSV, open **GIS metadata**, and attach the JSON. The status distinguishes a verified input checksum from dimensions-only validation. If the sidecar has a saved target, sources, water level, and adjacency, use **Restore scenario** to apply them. Export the results CSV and GIS JSON together for a spatial join by zero-based column and row. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
 
 **Export CSV** writes a headed results table, with one row per cell and its elevation, connection level, current class, source flag, predecessor coordinates, water level, and neighbor rule. Import reads the headerless elevation matrix. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
+
+**Export route CSV** gives you the selected witness directly. Rows follow the route from its source to the target, with zero-based steps, raster coordinates, elevation, and the displayed spill marker. Open **Route summary** or **Coverage by level** to read chart values with the keyboard or a screen reader.
 
 ## JavaScript API
 
@@ -118,6 +131,8 @@ The [NOAA Sea Level Rise Viewer](https://coast.noaa.gov/slr/index.html) also dis
 ## Limits
 
 Silltrace models static equal-level surface connectivity. It omits water supply and travel time, friction, drainage infrastructure, levee condition, tidal effects, and elevation uncertainty. Results depend on raster resolution, extent, vertical datum, and adjacency. A path outside the raster is outside the model. The highest cell on the reported route may tie with other cells and need not occur on every threshold-attaining route. Use the workbench for exploration and raster checks. Flood forecasting and engineering decisions require other evidence and models.
+
+When served over HTTP or HTTPS, larger imports, solves, and CSV exports use a browser worker where supported. The standalone HTML uses the same engine on the main thread. [Maximum-size responsiveness check](CONTRIBUTING.md)
 
 ## GitHub Pages
 

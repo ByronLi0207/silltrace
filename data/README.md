@@ -46,7 +46,7 @@ UV_CACHE_DIR=.cache/uv uv run --script scripts/fetch_sherman_island.py
 cmp .artifacts/sherman-island-replay.csv data/sherman-island.csv
 ```
 
-Use `--from-tiff PATH` to convert a different saved export offline. Its default output is `.artifacts/sherman-island-local.csv`. Pass `--output PATH` to pick another output file.
+Use `--from-tiff PATH` to convert a different saved export offline. This helper accepts a 200 by 120, single-band, floating-point TIFF up to 2 MiB. For other rasters, use the general converter below. The default output is `.artifacts/sherman-island-local.csv`. Pass `--output PATH` to pick another output file. The helper protects the bundled TIFF, CSV, and sidecar in every mode.
 
 Request a new USGS export explicitly. It writes `.cache/sherman-island-fresh.tif` and `.cache/sherman-island-fresh.csv` by default. Use distinct output paths outside the bundled TIFF, CSV, and sidecar. The helper stages both files before installation and rolls back the pair if either installation fails. The live service is updated over time, so a fresh export can produce a different checksum.
 
@@ -71,6 +71,8 @@ UV_CACHE_DIR=.cache/uv uv run --script scripts/geotiff_to_csv.py --band 1 terrai
 The converter preserves row and column order. It writes the selected band's invalid pixels as `NA` using Rasterio's NoData mask and applies the band's scale and offset to valid samples. Nonfinite samples also become `NA`. The default preserves values to binary64 precision. Use `--decimals 3` to reproduce the rounding in the Sherman Island example. If the raster exceeds 1,000 pixels per axis or 250,000 cells, crop it first. [Rasterio data masks](https://rasterio.readthedocs.io/en/stable/topics/masks.html) · [GDAL cropping with `-srcwin`](https://gdal.org/en/stable/programs/gdal_translate.html)
 
 Keep the original TIFF for its authoritative georeferencing. The CSV keeps elevations and grid positions. The optional sidecar represents an affine transform and the horizontal CRS. Vertical information is represented by a datum label and an elevation unit when available. Use consistent elevation units and height references for the inputs and water levels you compare. Workbench export is a headed, per-cell results table. Use the headerless converted matrix for import.
+
+The workbench draws square cells in raster-index space. It carries the affine transform for GIS export. For example, the GeoTIFF regression uses a 25 m column vector `(20, 15)` and a 50 m row vector `(30, -40)` in a rotated grid. Its cells appear square in the workbench, and the exported sidecar retains both vectors for geographic placement.
 
 For a raster georeferenced by ground control points (GCPs) or rational polynomial coefficients (RPCs), warp the source to an affine GeoTIFF before requesting a sidecar. CSV-only conversion still reads eligible elevation values from these rasters. [Rasterio georeferencing models](https://rasterio.readthedocs.io/en/stable/topics/georeferencing.html) · [GDAL warp reference](https://gdal.org/en/stable/programs/gdalwarp.html)
 

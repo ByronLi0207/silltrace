@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### R4 review fixes
+
+- Keep constant-grid water levels within the supported range and test both slider endpoints.
+- Build from an explicit publish manifest, stage replacements, audit the finished artifact, and give each preview its own snapshot.
+- Protect pinned terrain inputs in every replay mode. Verify pinned replay and affine GeoTIFF conversion in CI.
+- Process large raster parsing, connectivity solves, and CSV generation in a browser worker when available. Exercise the 250,000-cell limit in browser tests.
+- Export selected routes in order, provide keyboard-readable chart data, and clarify the walkthrough, import limits, and GIS display model.
+
 ### R3 review fixes
 
 - Distinguish checksum-verified GIS metadata from dimensions-only attachments, and restore saved scenarios through an explicit action.
