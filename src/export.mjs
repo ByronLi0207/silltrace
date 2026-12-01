@@ -1,3 +1,5 @@
+import { cellClass } from './core.mjs';
+
 const HEADER = 'column,row,elevation,connection_level,status,source,parent_column,parent_row,water_level,neighbors';
 
 export function connectionCsv(result, level) {
@@ -8,8 +10,7 @@ export function connectionCsv(result, level) {
     const z = grid.elevations[index];
     const threshold = levels[index];
     const parent = predecessors[index];
-    const status = Number.isNaN(z) ? 'missing'
-      : threshold <= level ? 'connected' : z <= level ? 'isolated' : 'above';
+    const status = cellClass(z, threshold, level);
     output.push([
       index % grid.width, Math.floor(index / grid.width),
       Number.isFinite(z) ? z : '',

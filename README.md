@@ -86,7 +86,9 @@ NA,5,2
 
 The browser selects the first lowest valid cell as the initial source. Set additional sources with **Edit sources**. Coordinates are zero-based `(column, row)` from the top left. The inspector displays connection and elevation values with enough digits to recover the stored number, including scientific notation for very small values. The app keeps imports and per-terrain source, cell, water-level, and zoom settings in the current browser page. It uses the grid's own elevation units.
 
-For an affine GeoTIFF, convert an elevation band to a headerless matrix and request the optional `.grid.json` sidecar. Import the CSV, open **GIS metadata**, and attach the JSON. The status distinguishes a verified input checksum from dimensions-only validation. If the sidecar has a saved target, sources, water level, and adjacency, use **Restore scenario** to apply them. Export the results CSV and GIS JSON together for a spatial join by zero-based column and row. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
+For an affine GeoTIFF, convert an elevation band to a headerless matrix and request the optional `.grid.json` sidecar. Import the CSV, open **GIS metadata**, and attach the JSON. The status distinguishes a verified input checksum from dimensions-only validation. If checksum verification is unavailable, use the HTTPS workbench or the localhost preview. If the sidecar has a saved target, sources, water level, and adjacency, use **Restore scenario** to apply them. [Local GeoTIFF conversion, NoData, and datum handling](data/README.md#convert-a-geotiff)
+
+**Export scenario ZIP** in **GIS metadata** captures the current results CSV and GIS JSON together. The files share a scenario ID, and the JSON names the CSV and records its checksum when Web Crypto is available. Join the results to projected cell centers by zero-based column and row. [Worked Sherman Island spatial join](data/README.md#place-sherman-island-results-on-a-map)
 
 **Export CSV** writes a headed results table, with one row per cell and its elevation, connection level, current class, source flag, predecessor coordinates, water level, and neighbor rule. Import reads the headerless elevation matrix. An empty connection level represents a missing or unreachable cell. An empty predecessor represents a source or a cell with no route. Follow predecessors back to a source to reconstruct the displayed witness.
 
@@ -132,11 +134,11 @@ The [NOAA Sea Level Rise Viewer](https://coast.noaa.gov/slr/index.html) also dis
 
 Silltrace models static equal-level surface connectivity. It omits water supply and travel time, friction, drainage infrastructure, levee condition, tidal effects, and elevation uncertainty. Results depend on raster resolution, extent, vertical datum, and adjacency. A path outside the raster is outside the model. The highest cell on the reported route may tie with other cells and need not occur on every threshold-attaining route. Use the workbench for exploration and raster checks. Flood forecasting and engineering decisions require other evidence and models.
 
-When served over HTTP or HTTPS, larger imports, solves, and CSV exports use a browser worker where supported. The standalone HTML uses the same engine on the main thread. [Maximum-size responsiveness check](CONTRIBUTING.md)
+When served over HTTP or HTTPS, larger imports, solves, and exports use a browser worker where supported. If the worker stops responding, the workbench retries on the main thread. The standalone HTML uses the same engine on the main thread. [Maximum-size responsiveness check](CONTRIBUTING.md)
 
 ## GitHub Pages
 
-`npm run build` creates `dist/`. It contains the static workbench with relative asset paths and the standalone download. Preview a repository subpath with `npm start -- --base /silltrace/`. To host the demo on GitHub, select **GitHub Actions** as the Pages source and use the included **GitHub Pages** workflow on `main`. [GitHub Pages publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+`npm run build` creates `dist/`. It contains the static workbench with relative asset paths, the standalone download, and the MIT notice at `LICENSE.txt`. Preview a repository subpath with `npm start -- --base /silltrace/`. To host the demo on GitHub, select **GitHub Actions** as the Pages source and use the included **GitHub Pages** workflow on `main`. [GitHub Pages publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 ## Citation
 

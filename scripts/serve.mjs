@@ -59,6 +59,7 @@ const contentTypes = new Map([
   ['.svg', 'image/svg+xml'],
   ['.tif', 'image/tiff'],
   ['.tsv', 'text/tab-separated-values; charset=utf-8'],
+  ['.txt', 'text/plain; charset=utf-8'],
   ['.webp', 'image/webp'],
   ['.woff2', 'font/woff2'],
 ]);

@@ -36,9 +36,10 @@ function write(root, path, text) {
 function writeSite(root) {
   write(root, 'index.html', '<link rel="stylesheet" href="./style.css">');
   write(root, 'style.css', 'html {}');
+  write(root, 'LICENSE', 'Fixture license');
   for (const module of [
     'ui/app.mjs', 'ui/visuals.mjs', 'src/core.mjs', 'src/export.mjs', 'src/presets.mjs',
-    'src/raster-metadata.mjs', 'src/terrain-worker.mjs', 'src/worker-client.mjs',
+    'src/raster-metadata.mjs', 'src/scenario-package.mjs', 'src/terrain-worker.mjs', 'src/worker-client.mjs',
   ]) {
     write(root, module, 'export {};');
   }
@@ -133,6 +134,8 @@ test('build publishes listed assets and excludes unlisted local and ignored inpu
   for (const path of ['index.html', 'style.css', 'ui/app.mjs', 'src/core.mjs', 'data/sherman-island.csv']) {
     assert.equal(readFileSync(join(root, 'dist', path), 'utf8'), readFileSync(join(root, path), 'utf8'));
   }
+  assert.deepEqual(readFileSync(join(root, 'dist/LICENSE.txt')), readFileSync(join(root, 'LICENSE')));
+  assert.ok(existsSync(join(root, 'dist/src/scenario-package.mjs')));
   assert.deepEqual(readFileSync(join(root, 'dist/.nojekyll')), Buffer.alloc(0));
   for (const path of [
     'stale.txt', 'data/private.csv', 'data/field-notes.json', 'data/.hidden.json', 'data/secret.env', 'README.md',
@@ -184,6 +187,10 @@ test('preview serves relative assets at a repository subpath', async (t) => {
   const module = await fetch(new URL('ui/app.mjs', base));
   assert.equal(module.status, 200);
   assert.match(module.headers.get('content-type'), /javascript/);
+  const license = await fetch(new URL('LICENSE.txt', base));
+  assert.equal(license.status, 200);
+  assert.match(license.headers.get('content-type'), /^text\/plain\b/);
+  assert.equal(await license.text(), readFileSync(join(root, 'LICENSE'), 'utf8'));
   assert.equal((await fetch(new URL('../ui/app.mjs', base))).status, 404);
   assert.equal((await fetch(new URL('style.css', base), { method: 'HEAD' })).status, 200);
 });
@@ -212,7 +219,7 @@ test('publish audit checks the built release and rejects unlisted artifact paths
   execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root });
   const clean = runAudit(root, '', '--dist');
   assert.equal(clean.status, 0, clean.stdout + clean.stderr);
-  assert.match(clean.stdout, /Published artifact files scanned: 16/);
+  assert.match(clean.stdout, /Published artifact files scanned: 18/);
 
   write(root, 'dist/data/local.json', '{}');
   const unexpected = runAudit(root, '', '--dist');

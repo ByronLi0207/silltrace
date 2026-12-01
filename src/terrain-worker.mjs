@@ -1,12 +1,14 @@
 import { parseGrid, solve } from './core.mjs';
 import { connectionCsv, routeCsv } from './export.mjs';
+import { scenarioZip } from './scenario-package.mjs';
 
-function csvResponse(csv) {
-  const bytes = new TextEncoder().encode(csv);
+const encoder = new TextEncoder();
+
+function transferBytes(bytes) {
   return [bytes, [bytes.buffer]];
 }
 
-function perform(operation, args) {
+async function perform(operation, args) {
   switch (operation) {
     case 'parse': {
       const grid = parseGrid(args[0]);
@@ -20,18 +22,20 @@ function perform(operation, args) {
       return [{ result, arrivalOrder }, [levels.buffer, predecessors.buffer, arrivalOrder.buffer]];
     }
     case 'export':
-      return csvResponse(connectionCsv(...args));
+      return transferBytes(encoder.encode(connectionCsv(...args)));
     case 'export-route':
-      return csvResponse(routeCsv(...args));
+      return transferBytes(encoder.encode(routeCsv(...args)));
+    case 'export-scenario':
+      return transferBytes(await scenarioZip(...args));
     default:
       throw new TypeError('Unknown terrain operation.');
   }
 }
 
-globalThis.addEventListener('message', ({ data }) => {
+globalThis.addEventListener('message', async ({ data }) => {
   const { id, operation, args } = data;
   try {
-    const [value, transfers] = perform(operation, args);
+    const [value, transfers] = await perform(operation, args);
     globalThis.postMessage({ id, value }, transfers);
   } catch (error) {
     globalThis.postMessage({ id, error: { name: error.name, message: error.message } });

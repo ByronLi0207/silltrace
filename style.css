@@ -129,6 +129,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .threshold-value small { font-size: .44em; color: var(--teal); letter-spacing: -.035em; }
 .threshold-value[data-long="true"] small { font-size: .75em; }
 .inspector > .primary { justify-content: space-between; width: 100%; }
+#no-route-note { margin-top: 8px; }
 .cell-details { margin-top: 14px; display: grid; gap: 8px; }
 .cell-details > div, .coverage dl > div { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; }
 .cell-details dt, .coverage dt { color: var(--muted); }

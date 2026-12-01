@@ -108,6 +108,7 @@
             <div id="threshold-value" class="threshold-value"></div>
           </div>
           <button id="jump-button" class="button primary" type="button">Set water to spill level <span aria-hidden="true">↗</span></button>
+          <p id="no-route-note" class="chart-note" hidden>No route from any active source reaches this cell.</p>
           <dl class="cell-details">
             <div><dt>Cell elevation</dt><dd id="cell-elevation"></dd></div>
             <div><dt id="route-detail-label">Highest cell on route</dt><dd id="route-detail"></dd></div>
@@ -135,6 +136,7 @@
               <button id="import-metadata-button" class="button secondary" type="button">Attach JSON</button>
               <button id="restore-scenario-button" class="button secondary" type="button" hidden>Restore scenario</button>
               <button id="export-metadata-button" class="button text" type="button">Export JSON <span aria-hidden="true">↓</span></button>
+              <button id="export-scenario-button" class="button text" type="button">Export scenario ZIP <span aria-hidden="true">↓</span></button>
               <input id="metadata-input" type="file" accept=".json,application/json" hidden>
             </div>
           </details>

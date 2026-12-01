@@ -1,7 +1,8 @@
-import { MAX_CSV_BYTES, parseGrid, solve, summarize, trace } from '../src/core.mjs';
+import { MAX_CSV_BYTES, cellClass, parseGrid, solve, summarize, trace } from '../src/core.mjs';
 import { connectionCsv, routeCsv } from '../src/export.mjs';
 import { PRESETS, resolvePreset } from '../src/presets.mjs';
 import { MAX_METADATA_BYTES, buildRasterMetadata, parseRasterMetadata, sha256Hex } from '../src/raster-metadata.mjs';
+import { scenarioZip } from '../src/scenario-package.mjs';
 import { createMapRenderer, drawCoverage, drawRoute, format, mapCellAt } from './visuals.mjs';
 import { createTerrainWorker, TerrainWorkerUnavailableError } from '../src/worker-client.mjs';
 
@@ -20,6 +21,12 @@ const zoomOut = $('zoom-out');
 const maxZoom = 16;
 const workerCellThreshold = 50_000;
 const workerByteThreshold = 100_000;
+const cellStates = {
+  missing: ['No elevation data', 'neutral'],
+  connected: ['Connected at this level', 'connected'],
+  isolated: ['Low, but still isolated', 'isolated'],
+  above: ['Above the current level', 'neutral'],
+};
 
 const state = { neighbors: 4, layer: 'connected', sourceMode: false };
 const savedViews = new Map();
@@ -113,11 +120,15 @@ async function withWorker(worker, operation, fallback) {
 function updateExportControls() {
   $('export-button').disabled = calculating || exporting;
   $('export-route-button').disabled = !state.route || calculating || exporting;
+  $('export-metadata-button').disabled = calculating;
+  $('export-scenario-button').disabled = calculating || exporting;
 }
 
-function setCalculating(active) {
+function setCalculating(active, statusText = 'Calculating connectivity…') {
   calculating = active;
-  $('analysis-status').hidden = !active;
+  const status = $('analysis-status');
+  if (active && status.textContent !== statusText) status.textContent = statusText;
+  status.hidden = !active;
   $('source-mode').disabled = active;
   $('restore-scenario-button').disabled = active;
   document.querySelectorAll('input[name="neighbors"]').forEach((choice) => { choice.disabled = active; });
@@ -281,25 +292,20 @@ function changeZoom(factor) {
   requestPaint();
 }
 
-function cellStatus() {
-  const z = state.grid.elevations[state.target];
-  const first = state.result.levels[state.target];
-  if (Number.isNaN(z)) return ['No elevation data', 'neutral'];
-  if (!Number.isFinite(first)) return ['No path from a source', 'neutral'];
-  if (first <= state.level) return ['Connected at this level', 'connected'];
-  if (z <= state.level) return ['Low, but still isolated', 'isolated'];
-  return ['Above the current level', 'neutral'];
-}
-
 function renderInspector() {
   const { grid, route, units, level, target, result } = state;
-  const [description, kind] = cellStatus();
+  const z = grid.elevations[target];
+  const [description, kind] = cellStates[cellClass(z, result.levels[target], level)];
   $('cell-coordinates').textContent = `(${coordinates(target)})`;
   $('cell-state').textContent = description;
   $('cell-state').dataset.kind = kind;
+  const noRouteNote = $('no-route-note');
+  noRouteNote.hidden = !Number.isFinite(z) || Boolean(route);
   const sourceStatus = state.sourceIndices.has(target) ? 'This cell is an active source.' : 'No source is assigned to this cell.';
+  const routeStatus = route ? ` First connected at ${route.level} ${units}.`
+    : noRouteNote.hidden ? '' : ` ${noRouteNote.textContent}`;
   const announcement = `Cell ${coordinates(target)}. ${sourceStatus} ${description}.` +
-    (route ? ` First connected at ${route.level} ${units}.` : '');
+    routeStatus;
   const status = $('selection-status');
   if (status.textContent !== announcement) status.textContent = announcement;
   $('spill-legend').hidden = state.layer !== 'connected' || !route ||
@@ -320,7 +326,6 @@ function renderInspector() {
 
   jumpButton.disabled = !route || level === route.level;
   updateExportControls();
-  const z = grid.elevations[target];
   $('cell-elevation').textContent = Number.isFinite(z) ? `${z} ${units}` : '—';
   $('route-detail').textContent = route ? `(${coordinates(route.bottleneck)})` : '—';
   const stats = summarize(result, level);
@@ -530,10 +535,17 @@ fileInput.addEventListener('change', async () => {
     if (request !== dataRequest) return;
     const csv = new TextDecoder().decode(bytes);
     const parser = workerFor(file.size, workerByteThreshold);
-    const { grid, elevationOrder } = parser
-      ? await withWorker(parser, (api) => api.parseGrid(csv), () => ({ grid: parseGrid(csv) }))
-      : { grid: parseGrid(csv) };
+    if (parser) setCalculating(true, 'Reading terrain CSV…');
+    let parsed;
+    try {
+      parsed = parser
+        ? await withWorker(parser, (api) => api.parseGrid(csv), () => ({ grid: parseGrid(csv) }))
+        : { grid: parseGrid(csv) };
+    } finally {
+      if (parser && request === dataRequest) setCalculating(false);
+    }
     if (request !== dataRequest) return;
+    const { grid, elevationOrder } = parsed;
     rememberCsvDigest(grid, bytes);
     const source = grid.elevations.indexOf(grid.min);
     const center = Math.floor(grid.height / 2) * grid.width + Math.floor(grid.width / 2);
@@ -625,19 +637,48 @@ $('restore-scenario-button').addEventListener('click', () => {
     'Scenario restored from GIS metadata.');
 });
 
-$('export-metadata-button').addEventListener('click', async () => {
-  const { dataset, grid, neighbors, level, sources, target, units } = state;
+async function metadataFor({ grid, neighbors, level, sources, target, units }) {
   const metadata = rasterSidecars.get(grid);
   const pair = (index) => [index % grid.width, Math.floor(index / grid.width)];
   const selection = { target: pair(target), sources: sources.map(pair), waterLevel: level, neighbors };
   const elevationUnit = metadata?.elevationUnit ?? (units === 'units' ? null : units);
+  return buildRasterMetadata(grid, metadata, await csvDigests.get(grid), elevationUnit, selection);
+}
+
+$('export-metadata-button').addEventListener('click', async () => {
+  if (calculating) return;
+  const dataset = state.dataset;
   try {
-    const output = buildRasterMetadata(grid, metadata, await csvDigests.get(grid), elevationUnit, selection);
+    const output = await metadataFor(state);
     let json = JSON.stringify(output, null, 2) + '\n';
     if (new Blob([json]).size > MAX_METADATA_BYTES) json = JSON.stringify(output) + '\n';
     downloadFile(json, 'application/json;charset=utf-8', `silltrace-${dataset}.grid.json`);
   } catch (error) {
     message(error.message, true);
+  }
+});
+
+$('export-scenario-button').addEventListener('click', async () => {
+  if (calculating || exporting) return;
+  const snapshot = { ...state };
+  exporting = true;
+  updateExportControls();
+  try {
+    const random = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const id = Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const metadata = await metadataFor(snapshot);
+    const { grid, result, level } = snapshot;
+    const worker = workerFor(grid.elevations.length, workerCellThreshold);
+    const encode = () => scenarioZip(result, level, metadata, id);
+    const bytes = worker
+      ? await withWorker(worker, (api) => api.scenarioZip(result, level, metadata, id), encode)
+      : await encode();
+    downloadFile(bytes, 'application/zip', `silltrace-${id}.zip`);
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    exporting = false;
+    updateExportControls();
   }
 });
 

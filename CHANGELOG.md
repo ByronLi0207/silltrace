@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### R5 review fixes
+
+- Show the water-level class of unreachable cells alongside their missing route, using the same classification as the results CSV.
+- Package the results CSV and GIS JSON from one scenario in a ZIP with a shared ID and an optional results checksum.
+- Show progress during large CSV imports and retry on the main thread when a worker stops responding.
+- Explain how to verify checksum-bearing sidecars with HTTPS or localhost and include a worked Sherman Island spatial join.
+- Ship the MIT notice beside the hosted modules and audit embedded standalone text and image metadata.
+
 ### R4 review fixes
 
 - Keep constant-grid water levels within the supported range and test both slider endpoints.

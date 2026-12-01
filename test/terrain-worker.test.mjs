@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { parseGrid, solve, trace } from '../src/core.mjs';
 import { connectionCsv, routeCsv } from '../src/export.mjs';
+import { scenarioZip } from '../src/scenario-package.mjs';
 import { createTerrainWorker, TerrainWorkerUnavailableError } from '../src/worker-client.mjs';
 
 function workerEndpoint(moduleUrl = new URL('../src/terrain-worker.mjs', import.meta.url)) {
@@ -56,6 +57,10 @@ test('the terrain worker parses, solves and exports with the same values as dire
   assert.ok(routeBytes instanceof Uint8Array);
   assert.equal(new TextDecoder().decode(routeBytes), routeCsv(expected, route));
 
+  const metadata = { width: grid.width, height: grid.height };
+  const scenarioBytes = await client.scenarioZip(result, 8, metadata, 'worker-archive');
+  assert.deepEqual(scenarioBytes, await scenarioZip(expectedResult, 8, metadata, 'worker-archive'));
+
   assert.deepEqual(grid.elevations, expected.elevations);
   assert.deepEqual(result.levels, expectedResult.levels);
   assert.deepEqual(result.predecessors, expectedResult.predecessors);
@@ -75,4 +80,33 @@ test('a startup failure rejects pending and later operations with a recoverable 
   t.after(() => client.close());
   await assert.rejects(client.parseGrid('1'), TerrainWorkerUnavailableError);
   await assert.rejects(client.parseGrid('1'), TerrainWorkerUnavailableError);
+});
+
+test('a silent worker times out, rejects all requests and terminates only once', async () => {
+  const listeners = new Map();
+  const requests = [];
+  let terminations = 0;
+  const client = createTerrainWorker({
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    postMessage: (message) => requests.push(message),
+    terminate: () => terminations++,
+  }, { requestTimeoutMs: 20 });
+  const pending = Promise.allSettled([client.parseGrid('1'), client.parseGrid('2')]);
+  const guard = setTimeout(() => client.close(), 500);
+  try {
+    const [first, second] = await pending;
+    assert.equal(requests.length, 2);
+    assert.equal(first.status, 'rejected');
+    assert.ok(first.reason instanceof TerrainWorkerUnavailableError);
+    assert.match(first.reason.cause?.message ?? '', /timed out/);
+    assert.equal(second.reason, first.reason);
+
+    listeners.get('message')({ data: { id: requests[1].id, value: {} } });
+    await assert.rejects(client.parseGrid('3'), (error) => error === first.reason);
+    client.close();
+    assert.equal(terminations, 1);
+    assert.equal(requests.length, 2);
+  } finally {
+    clearTimeout(guard);
+  }
 });

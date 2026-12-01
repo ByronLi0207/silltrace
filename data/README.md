@@ -90,4 +90,56 @@ UV_CACHE_DIR=.cache/uv uv run --script scripts/geotiff_to_csv.py \
 
 Import the headerless CSV. Open **GIS metadata** in the cell inspector and use **Attach JSON** to attach its sidecar. For the Sherman Island TIFF, the datum label is `null` because the export has no vertical CRS tag. **CSV checksum verified** means a supplied SHA-256 matched the original headerless CSV bytes. **Dimensions only** means the sidecar had no checksum and its rows and columns matched. Re-exporting a dimensions-only sidecar keeps its checksum empty. Keep the sidecar and CSV together and preserve the CSV byte sequence.
 
-Use **Export JSON** to save the georeferencing alongside the target and sources, water level, and neighbor rule for the current analysis. Attaching that JSON keeps the current analysis active. Select **Restore scenario** to apply the saved settings. The headed results CSV includes zero-based `row` and `column` fields. Join them to the original raster grid and use the affine transform to obtain cell coordinates. The JSON checksum, when present, identifies the headerless elevation CSV.
+Checksum verification uses Web Crypto. If the workbench reports that Web Crypto is unavailable, open it through HTTPS or run `npm start` and use the printed loopback address.
+
+Use **Export JSON** to save the georeferencing alongside the target and sources, water level, and neighbor rule for the current analysis. Attaching that JSON keeps the current analysis active. Select **Restore scenario** to apply the saved settings.
+
+Select **Export scenario ZIP** to save the headed results CSV and its GIS JSON together. The JSON includes a `scenarioId` shared by both filenames and a `resultsFile` that names the results CSV. When Web Crypto is available, `resultsSha256` records the SHA-256 of the archived results CSV. The sidecar's `csvSha256`, when present, identifies the original headerless elevation CSV.
+
+### Place Sherman Island results on a map
+
+Run this example from the repository root with Python 3. The headed results CSV uses zero-based `column` and `row` indices. The bundled sidecar's six affine coefficients map pixel corners to projected coordinates. Adding 0.5 to each index gives the cell center and retains the rotation terms for rasters with rotated axes.
+
+```sh
+npm run demo
+python3 - <<'PY'
+import csv
+import json
+from hashlib import sha256
+from pathlib import Path
+
+sidecar = json.loads(Path("data/sherman-island.grid.json").read_text(encoding="utf-8"))
+grid = Path("data/sherman-island.csv")
+if sha256(grid.read_bytes()).hexdigest() != sidecar["csvSha256"]:
+    raise SystemExit("The sidecar does not match the source elevation CSV.")
+
+origin_x, column_x, row_x, origin_y, column_y, row_y = sidecar["transform"]
+results = Path(".artifacts/sherman-island-4-neighbors.csv")
+joined = Path(".artifacts/sherman-island-4-neighbors-xy.csv")
+with results.open(encoding="utf-8", newline="") as source, joined.open(
+    "w", encoding="utf-8", newline=""
+) as output:
+    reader = csv.DictReader(source)
+    writer = csv.DictWriter(output, fieldnames=[*reader.fieldnames, "center_x", "center_y"])
+    writer.writeheader()
+    for record in reader:
+        column, row = int(record["column"]), int(record["row"])
+        u, v = column + 0.5, row + 0.5
+        x = f"{origin_x + u * column_x + v * row_x:.6f}"
+        y = f"{origin_y + u * column_y + v * row_y:.6f}"
+        writer.writerow({**record, "center_x": x, "center_y": y})
+        if (column, row) == (160, 60):
+            print(f"{sidecar['crs']['code']} cell ({column}, {row}) at ({x}, {y})")
+            print(
+                f"Threshold {record['connection_level']} m, "
+                f"{record['status']} at {record['water_level']} m"
+            )
+PY
+```
+
+```text
+EPSG:3857 cell (160, 60) at (-13556093.248020, 4586273.053859)
+Threshold 2.254 m, isolated at 1.6 m
+```
+
+Import `.artifacts/sherman-island-4-neighbors-xy.csv` as an XY point table in your GIS. Choose `center_x` and `center_y` as the coordinate fields and assign EPSG:3857 as the input CRS. Each point carries the exported elevation, connection threshold, and status.

@@ -22,8 +22,11 @@ function processingError({ name, message }) {
 }
 
 /** Start the optional worker. Requests keep all main-thread grid and result buffers intact. */
-export function createTerrainWorker(worker = openWorker()) {
+export function createTerrainWorker(worker = openWorker(), { requestTimeoutMs = 15_000 } = {}) {
   if (!worker) return null;
+  if (!Number.isInteger(requestTimeoutMs) || requestTimeoutMs < 1 || requestTimeoutMs > 2_147_483_647) {
+    throw new RangeError('The terrain worker timeout must fit in a positive timer interval.');
+  }
   const pending = new Map();
   let nextId = 0;
   let failure;
@@ -31,7 +34,10 @@ export function createTerrainWorker(worker = openWorker()) {
   function stop(cause) {
     if (failure) return;
     failure = new TerrainWorkerUnavailableError(cause);
-    for (const { reject } of pending.values()) reject(failure);
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer);
+      reject(failure);
+    }
     pending.clear();
     worker.terminate();
   }
@@ -41,6 +47,7 @@ export function createTerrainWorker(worker = openWorker()) {
     const task = pending.get(id);
     if (!task) return;
     pending.delete(id);
+    clearTimeout(task.timer);
     if (error) task.reject(processingError(error));
     else task.resolve(value);
   });
@@ -54,7 +61,10 @@ export function createTerrainWorker(worker = openWorker()) {
     if (failure) return Promise.reject(failure);
     return new Promise((resolve, reject) => {
       const id = ++nextId;
-      pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        stop(new Error(`Terrain worker request timed out after ${requestTimeoutMs} ms (${operation}).`));
+      }, requestTimeoutMs);
+      pending.set(id, { resolve, reject, timer });
       try {
         worker.postMessage({ id, operation, args });
       } catch (error) {
@@ -77,6 +87,9 @@ export function createTerrainWorker(worker = openWorker()) {
     },
     routeCsv(grid, route) {
       return request('export-route', [grid, route]);
+    },
+    scenarioZip(result, level, metadata, id) {
+      return request('export-scenario', [result, level, metadata, id]);
     },
     close() { stop(); },
   };

@@ -100,6 +100,9 @@ function normalizeMetadata(value, grid) {
 
 function verifyCsvChecksum(metadata, csvSha256) {
   if (metadata.csvSha256 && metadata.csvSha256 !== csvSha256) {
+    if (!csvSha256 && !globalThis.crypto?.subtle) {
+      throw new Error('Web Crypto is unavailable for CSV checksum verification. Open the workbench over HTTPS or use the localhost preview.');
+    }
     throw new Error(csvSha256
       ? 'The GIS metadata checksum does not match the current elevation CSV.'
       : 'The current elevation CSV checksum cannot be verified.');

@@ -196,16 +196,20 @@ export function trace(result, target) {
   return { cells, bottleneck, level };
 }
 
-/** Classify cells at a finite water level, including cells at precisely that elevation. */
+/** Classify one cell at the current water level, including equality. */
+export function cellClass(elevation, connectionLevel, waterLevel) {
+  if (Number.isNaN(elevation)) return 'missing';
+  if (connectionLevel <= waterLevel) return 'connected';
+  return elevation <= waterLevel ? 'isolated' : 'above';
+}
+
+/** Count cells in each class at a finite water level. */
 export function summarize(result, level) {
   if (!Number.isFinite(level)) throw new RangeError('Water level must be finite.');
   const { grid: { elevations }, levels } = result;
   const counts = { connected: 0, isolated: 0, above: 0, missing: 0 };
   for (let index = 0; index < levels.length; index++) {
-    if (Number.isNaN(elevations[index])) counts.missing++;
-    else if (levels[index] <= level) counts.connected++;
-    else if (elevations[index] <= level) counts.isolated++;
-    else counts.above++;
+    counts[cellClass(elevations[index], levels[index], level)]++;
   }
   return counts;
 }

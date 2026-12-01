@@ -57,6 +57,24 @@ async function importCsv(page, name, csv) {
   await expectText(page, '#notice', 'Loaded ' + name + ' locally');
 }
 
+function storedZipMembers(bytes) {
+  const members = new Map();
+  let offset = 0;
+  while (bytes.readUInt32LE(offset) === 0x04034b50) {
+    assert.equal(bytes.readUInt16LE(offset + 8), 0, 'the ZIP member is stored without compression');
+    const size = bytes.readUInt32LE(offset + 18);
+    const nameLength = bytes.readUInt16LE(offset + 26);
+    const extraLength = bytes.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const dataStart = nameStart + nameLength + extraLength;
+    const name = bytes.toString('utf8', nameStart, nameStart + nameLength);
+    offset = dataStart + size;
+    members.set(name, bytes.subarray(dataStart, offset));
+  }
+  assert.equal(bytes.readUInt32LE(offset), 0x02014b50, 'the central directory follows the members');
+  return members;
+}
+
 async function capture(page, filename) {
   if (!screenshotDir) return;
   await mkdir(screenshotDir, { recursive: true });
@@ -163,17 +181,18 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
     };
   });
 
-  async function open(address, { disableWorker = false } = {}) {
+  async function open(address, { disableWorker = false, disableCryptoDigest = false } = {}) {
     const page = await context.newPage();
-    await page.addInitScript((disableWorker) => {
+    await page.addInitScript(({ disableWorker, disableCryptoDigest }) => {
       if (disableWorker) window.Worker = undefined;
+      if (disableCryptoDigest) Object.defineProperty(crypto, 'subtle', { value: undefined });
       window.longTasks = [];
       if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
         new PerformanceObserver((list) => window.longTasks.push(...list.getEntries().map((entry) => ({
           start: entry.startTime, duration: entry.duration,
         })))).observe({ type: 'longtask', buffered: true });
       }
-    }, disableWorker);
+    }, { disableWorker, disableCryptoDigest });
     const errors = [];
     const requests = [];
     page.setDefaultTimeout(8_000);
@@ -286,6 +305,31 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       assert.equal(rows[4], '1,1,,,missing,0,,,2.5,4');
     });
 
+    await scenario('an unreachable cell is classified at each water level', async (page) => {
+      await importCsv(page, 'disconnected.csv', '0,NA,1\n');
+      await page.locator('#cell-column').fill('2');
+      await page.locator('#cell-jump').click();
+      await expectText(page, '#cell-coordinates', '(2, 0)');
+      const level = page.locator('#level-number');
+      for (const [value, description, classification] of [
+        ['0', 'Above the current level', 'above'],
+        ['1', 'Low, but still isolated', 'isolated'],
+      ]) {
+        await level.fill(value);
+        await level.press('Tab');
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await page.locator('#cell-state').textContent(), description);
+        assert.equal(await page.locator('#threshold-value').textContent(), '—');
+        assert.equal(await page.locator('#jump-button').isDisabled(), true);
+        assert.equal(await page.locator('#no-route-note').isVisible(), true);
+        await expectText(page, '#selection-status', 'No route from any active source reaches this cell.');
+        const exporting = page.waitForEvent('download');
+        await page.locator('#export-button').click();
+        const rows = (await readFile(await (await exporting).path(), 'utf8')).split('\n');
+        assert.equal(rows[3], `2,0,1,,${classification},0,,,${value},4`);
+      }
+    });
+
     await scenario('a GIS sidecar round-trips its spatial reference and selected scenario', async (page) => {
       const csv = '0,3,0\n1,4,2\n';
       await importCsv(page, 'georeferenced.csv', csv);
@@ -321,6 +365,38 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       assert.equal(await page.locator('#level-number').inputValue(), '3');
       assert.equal(await page.getByRole('radio', { name: '8 neighbors', exact: true }).isChecked(), true);
       assert.deepEqual(await exportMetadata(), metadata);
+
+      const exporting = page.waitForEvent('download');
+      await page.evaluate(() => {
+        document.querySelector('#export-scenario-button').click();
+        const level = document.querySelector('#level-number');
+        level.value = '4';
+        level.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      const archive = await exporting;
+      const stem = archive.suggestedFilename().match(/^(silltrace-([a-f0-9]{24}))\.zip$/);
+      assert.ok(stem, 'the download filename includes a scenario ID');
+      const [, filename, scenarioId] = stem;
+      const members = storedZipMembers(await readFile(await archive.path()));
+      const resultsFile = filename + '.csv';
+      const metadataFile = filename + '.grid.json';
+      assert.deepEqual([...members.keys()].sort(), [resultsFile, metadataFile]);
+      const results = members.get(resultsFile);
+      const archivedMetadata = JSON.parse(members.get(metadataFile).toString('utf8'));
+      assert.deepEqual(archivedMetadata, {
+        ...metadata, scenarioId, resultsFile,
+        resultsSha256: createHash('sha256').update(results).digest('hex'),
+      });
+      const [header, ...rows] = results.toString('utf8').trimEnd().split('\n');
+      assert.match(header, /^column,row,elevation,connection_level,status,/);
+      assert.equal(rows.length, 6);
+      assert.ok(rows.every((row) => row.endsWith(',3,8')));
+      assert.equal(await page.locator('#level-number').inputValue(), '4');
+
+      await attach(archivedMetadata);
+      await expectText(page, '#notice', 'GIS metadata attached');
+      await page.locator('#restore-scenario-button').click();
+      assert.equal(await page.locator('#level-number').inputValue(), '3');
       await attach({ ...metadata, csvSha256: 'a'.repeat(64) });
       await expectText(page, '#notice', 'checksum does not match');
       await expectText(page, '#metadata-status', 'CSV checksum verified');
@@ -328,6 +404,23 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await expectText(page, '#metadata-status', 'Dimensions only');
       assert.deepEqual(await exportMetadata(), { ...metadata, csvSha256: null });
     });
+
+    await scenario('a checksum-bearing GIS sidecar gives secure-context guidance', async (page) => {
+      const csv = '0,1\n';
+      await importCsv(page, 'secure-context.csv', csv);
+      const attach = (csvSha256) => page.locator('#metadata-input').setInputFiles({
+        name: 'secure-context.grid.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({ schema: 'silltrace-grid-v1', width: 2, height: 1, csvSha256 })),
+      });
+      await attach(createHash('sha256').update(csv).digest('hex'));
+      await expectText(page, '#notice', 'Web Crypto is unavailable for CSV checksum verification');
+      await expectText(page, '#notice', 'HTTPS or use the localhost preview');
+      await expectText(page, '#metadata-status', 'No GIS metadata attached');
+      await attach(null);
+      await expectText(page, '#notice', 'GIS metadata attached');
+      await expectText(page, '#metadata-status', 'Dimensions only');
+    }, url, { disableCryptoDigest: true });
 
     await scenario('the inspector preserves adjacent large input elevations', async (page) => {
       for (const [source, threshold] of [
@@ -453,11 +546,46 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await page.locator('#terrain-select').selectOption('sherman');
       await expectText(page, '#threshold-value', '2.254 m');
       await expectText(page, '#metadata-status', 'EPSG:3857');
+      await page.locator('#metadata-tools summary').click();
+      const exporting = page.waitForEvent('download');
+      await page.locator('#export-scenario-button').click();
+      const archive = await exporting;
+      assert.match(archive.suggestedFilename(), /^silltrace-[a-f0-9]{24}\.zip$/);
+      const members = storedZipMembers(await readFile(await archive.path()));
+      assert.equal(members.size, 2);
     }, pathToFileURL(join(root, 'docs', 'silltrace.html')).href);
 
     const denseGrid = Array.from({ length: 500 }, (_, row) => (
       Array.from({ length: 500 }, (_, column) => (257 * column + 337 * row) % 991).join(',')
     )).join('\n') + '\n';
+
+    await scenario('a silent parser shows progress and falls back to local processing', async (page) => {
+      await page.evaluate(() => {
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message.operation === 'parse') {
+            window.silentParseRequested = true;
+            return;
+          }
+          return send.call(this, message, ...args);
+        };
+      });
+      await page.locator('#file-input').setInputFiles({
+        name: 'silent-worker.csv', mimeType: 'text/csv', buffer: Buffer.from(denseGrid),
+      });
+      await page.waitForFunction(() => window.silentParseRequested === true);
+      const status = page.locator('#analysis-status');
+      assert.equal(await status.isVisible(), true);
+      assert.equal(await status.textContent(), 'Reading terrain CSV…');
+      assert.equal(await page.locator('#export-button').isDisabled(), true);
+      await page.waitForFunction(() => {
+        return document.querySelector('#notice').textContent.includes('Loaded silent-worker.csv locally');
+      }, undefined, { timeout: 22_000 });
+      await expectText(page, '#grid-size', '500 × 500 cells');
+      assert.equal(await status.isVisible(), false);
+      assert.equal(await page.locator('#export-button').isEnabled(), true);
+    });
+
     let workerCsvHash;
     async function exerciseMaximumGrid(page, expectedWorker) {
       const workers = [];
@@ -499,6 +627,19 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
         return;
       }
       workerCsvHash = hash;
+
+      await page.locator('#metadata-tools summary').click();
+      const exporting = page.waitForEvent('download');
+      await page.locator('#export-scenario-button').click();
+      const archive = await exporting;
+      const stem = archive.suggestedFilename().slice(0, -4);
+      const members = storedZipMembers(await readFile(await archive.path()));
+      const metadata = JSON.parse(members.get(stem + '.grid.json').toString('utf8'));
+      assert.equal(metadata.resultsSha256, hash);
+      assert.equal(metadata.width, 500);
+      assert.equal(metadata.height, 500);
+      assert.equal(metadata.selection.neighbors, 8);
+      assert.equal(createHash('sha256').update(members.get(metadata.resultsFile)).digest('hex'), hash);
 
       await page.evaluate(() => {
         const send = Worker.prototype.postMessage;
