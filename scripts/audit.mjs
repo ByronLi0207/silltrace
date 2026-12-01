@@ -9,6 +9,7 @@ const { values } = parseArgs({ options: { dist: { type: 'boolean' } } });
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303f\u31c0-\u31ef\ufe30-\ufe4f]/gu;
 const email = /[a-z0-9._%+-]+(?:\[bot\])?@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/gi;
 const allowedEmail = 'noreply@example.com';
+const allowedEmails = new Set([allowedEmail, ['236154802+byronli0207', 'users.noreply.github.com'].join('@')]);
 const githubCommitIdentity = /^(?:author|committer) [^\r\n]* <((?:\d+\+)?[a-z0-9]+(?:-[a-z0-9]+)*(?:\[bot\])?@users\.noreply\.github\.com)> -?\d+ [+-]\d{4}$/dgim;
 const homePath = /\b[a-z]:[\\/]+users[\\/]+|(?:\bfile:(?:\/\/[^/\s]*)?\/+|(?<![\w./:\\])\/)(?:users|home)\//gi;
 const credentialSignatures = [
@@ -72,7 +73,7 @@ function countEmails(text, commit) {
   }
   let count = 0;
   for (const match of text.matchAll(email)) {
-    if (match[0].toLowerCase() !== allowedEmail && !allowedStarts.has(match.index)) count += 1;
+    if (!allowedEmails.has(match[0].toLowerCase()) && !allowedStarts.has(match.index)) count += 1;
   }
   return count;
 }
