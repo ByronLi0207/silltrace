@@ -47,7 +47,7 @@ def benchmark(heights, neighbors):
     structure = generate_binary_structure(2, 1 if neighbors == 4 else 2)
     target_level = threshold(heights, structure)
     water_levels = []
-    for level in (1.0, 1.14, 1.6, round(target_level - 0.001, 3), target_level, 3.0):
+    for level in sorted({1.0, 1.14, 1.6, 2.0, round(target_level - 0.001, 3), target_level, 3.0}):
         mask = connection_mask(heights, level, structure)
         connected = int(np.count_nonzero(mask))
         water_levels.append(

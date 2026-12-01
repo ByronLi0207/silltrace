@@ -38,6 +38,12 @@
           "maskSha256": "35ce1122b54651846cf6948fd99fe265333963e0656587f03b9e7c1cb6e9d8dc"
         },
         {
+          "level": 2.0,
+          "connected": 9562,
+          "isolated": 13853,
+          "maskSha256": "45bd7aefc4d051e32d9612cdda85e0f091d1845b8912d50a36504498647bd760"
+        },
+        {
           "level": 2.253,
           "connected": 9578,
           "isolated": 13897,
@@ -90,6 +96,12 @@
           "connected": 23374,
           "isolated": 0,
           "maskSha256": "d58bdcd39fb23bc5951918f3da980d260ee6499f9ecd5b6a2016cb985507926f"
+        },
+        {
+          "level": 2.0,
+          "connected": 23415,
+          "isolated": 0,
+          "maskSha256": "36bba28b8540f9b6ea2a93ee4a1d4d7b2eceee1ab2d8be9a56ab480349b01c6d"
         },
         {
           "level": 3.0,

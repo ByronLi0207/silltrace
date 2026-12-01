@@ -21,7 +21,10 @@ test('Sherman Island has the same masks and target thresholds as SciPy', () => {
   const indexOf = ([column, row]) => row * grid.width + column;
   const source = indexOf(reference.source);
   const target = indexOf(reference.target);
+  assert.deepEqual(reference.cases.map(({ neighbors }) => neighbors), [4, 8]);
   for (const { neighbors, targetLevel, waterLevels } of reference.cases) {
+    assert.equal(waterLevels.length, 7);
+    assert.equal(waterLevels.filter(({ level }) => level === 2).length, 1);
     const result = solve(grid, [source], neighbors);
     const route = trace(result, target);
     assert.equal(route.level, targetLevel);
