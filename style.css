@@ -148,6 +148,9 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .metadata-tools p { margin: 8px 0; overflow-wrap: anywhere; }
 .metadata-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .metadata-actions .button { font-size: 11px; padding: 5px 8px; }
+.source-tools summary { cursor: pointer; }
+.source-tools summary:hover { color: var(--teal); }
+.source-tools p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .neighbors span { font-size: 11px; padding-inline: 6px; }
 .map-help { margin-top: 9px; color: var(--muted); font-size: 12px; }
 .analysis-grid { margin-top: 16px; }

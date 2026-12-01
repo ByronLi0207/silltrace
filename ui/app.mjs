@@ -39,6 +39,14 @@ function coordinates(index) {
   return `${index % state.grid.width}, ${Math.floor(index / state.grid.width)}`;
 }
 
+function setSources(sources) {
+  state.sources = sources;
+  state.sourceIndices = new Set(sources);
+  $('active-source-summary').textContent = `Active sources (${format(sources.length)})`;
+  $('active-source-coordinates').textContent = 'Active source coordinates (column, row). ' +
+    sources.map((index) => `(${coordinates(index)})`).join(', ') + '.';
+}
+
 function updateMetadataStatus() {
   const metadata = rasterSidecars.get(state.grid);
   state.units = metadata?.elevationUnit ?? state.defaultUnits;
@@ -46,9 +54,11 @@ function updateMetadataStatus() {
   if (metadata?.crs) details.push(metadata.crs.code ?? 'CRS WKT');
   if (metadata?.transform) details.push('affine transform');
   if (metadata?.verticalDatum) details.push(metadata.verticalDatum);
-  $('metadata-status').textContent = details.length
-    ? 'Attached: ' + details.join(' · ')
-    : 'No spatial reference attached.';
+  const binding = metadata?.csvSha256 ? 'CSV checksum verified.' : 'Dimensions only. No CSV checksum supplied.';
+  $('metadata-status').textContent = metadata
+    ? [details.length ? details.join(' · ') + '.' : '', binding].filter(Boolean).join(' ')
+    : 'No GIS metadata attached.';
+  $('restore-scenario-button').hidden = !metadata?.selection;
 }
 
 function rememberCsvDigest(grid, bytes) {
@@ -90,7 +100,7 @@ function setDataset({ grid, source, target, level }, { id, units, caption }) {
   const view = previous?.grid === grid ? previous : undefined;
   if (!view) savedViews.delete(id);
   state.grid = grid;
-  state.sources = view?.sources ?? [source];
+  setSources(view?.sources ?? [source]);
   state.target = view?.target ?? target;
   state.level = view?.level ?? level;
   state.zoom = view?.zoom ?? 1;
@@ -183,12 +193,13 @@ function renderInspector() {
   $('cell-coordinates').textContent = `(${coordinates(target)})`;
   $('cell-state').textContent = description;
   $('cell-state').dataset.kind = kind;
-  const announcement = `Cell ${coordinates(target)}. ${description}.` +
+  const sourceStatus = state.sourceIndices.has(target) ? 'This cell is an active source.' : 'No source is assigned to this cell.';
+  const announcement = `Cell ${coordinates(target)}. ${sourceStatus} ${description}.` +
     (route ? ` First connected at ${route.level} ${units}.` : '');
   const status = $('selection-status');
   if (status.textContent !== announcement) status.textContent = announcement;
   $('spill-legend').hidden = state.layer !== 'connected' || !route ||
-    route.bottleneck === target || result.sources.includes(route.bottleneck);
+    route.bottleneck === target || state.sourceIndices.has(route.bottleneck);
   const threshold = $('threshold-value');
   const thresholdText = route ? String(route.level) : '—';
   threshold.title = route ? thresholdText : '';
@@ -248,12 +259,12 @@ function applyTool(index) {
     message('A source needs a cell with an elevation.', true);
     return;
   }
-  const removing = state.sources.includes(index);
+  const removing = state.sourceIndices.has(index);
   if (removing && state.sources.length === 1) {
     message('Keep at least one source. Add another source before removing this one.', true);
     return;
   }
-  state.sources = removing ? state.sources.filter((source) => source !== index) : [...state.sources, index];
+  setSources(removing ? state.sources.filter((source) => source !== index) : [...state.sources, index]);
   message(`Source ${removing ? 'removed from' : 'added at'} (${coordinates(index)}). ${state.sources.length} active ${state.sources.length === 1 ? 'source' : 'sources'}.`);
   recompute();
   requestPaint();
@@ -446,18 +457,6 @@ metadataInput.addEventListener('change', async () => {
     if (!isCurrent()) return;
     const metadata = parseRasterMetadata(text, grid, digest);
     rasterSidecars.set(grid, metadata);
-    if (metadata.selection) {
-      const { target, sources, waterLevel, neighbors } = metadata.selection;
-      const index = ([column, row]) => row * grid.width + column;
-      state.target = index(target);
-      state.sources = sources.map(index);
-      state.level = waterLevel;
-      state.levelBounds = bounds();
-      state.neighbors = neighbors;
-      document.querySelector(`input[name="neighbors"][value="${neighbors}"]`).checked = true;
-      updateCoordinateInputs();
-      recompute();
-    }
     updateMetadataStatus();
     updateLevelInputs();
     message('GIS metadata attached to the current grid.');
@@ -465,6 +464,25 @@ metadataInput.addEventListener('change', async () => {
   } catch (error) {
     if (isCurrent()) message(error.message, true);
   }
+});
+
+$('restore-scenario-button').addEventListener('click', () => {
+  const { grid } = state;
+  const selection = rasterSidecars.get(grid)?.selection;
+  if (!selection) return;
+  const { target, sources, waterLevel, neighbors } = selection;
+  const index = ([column, row]) => row * grid.width + column;
+  state.target = index(target);
+  setSources(sources.map(index));
+  state.level = waterLevel;
+  state.levelBounds = bounds();
+  state.neighbors = neighbors;
+  document.querySelector(`input[name="neighbors"][value="${neighbors}"]`).checked = true;
+  updateCoordinateInputs();
+  updateLevelInputs();
+  recompute();
+  message('Scenario restored from GIS metadata.');
+  requestPaint();
 });
 
 $('export-metadata-button').addEventListener('click', async () => {

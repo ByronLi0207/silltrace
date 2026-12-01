@@ -88,6 +88,10 @@
           <div class="level-scale" id="level-scale"><span id="level-min"></span><span id="level-max"></span></div>
         </div>
         <p id="map-help" class="map-help">Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.</p>
+        <details class="map-help source-tools">
+          <summary id="active-source-summary">Active sources</summary>
+          <p id="active-source-coordinates"></p>
+        </details>
       </section>
 
       <div class="side-stack">
@@ -128,6 +132,7 @@
             <p id="metadata-status"></p>
             <div class="metadata-actions">
               <button id="import-metadata-button" class="button secondary" type="button">Attach JSON</button>
+              <button id="restore-scenario-button" class="button secondary" type="button" hidden>Restore scenario</button>
               <button id="export-metadata-button" class="button text" type="button">Export JSON <span aria-hidden="true">↓</span></button>
               <input id="metadata-input" type="file" accept=".json,application/json" hidden>
             </div>

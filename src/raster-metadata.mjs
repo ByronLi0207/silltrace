@@ -98,6 +98,14 @@ function normalizeMetadata(value, grid) {
   return metadata;
 }
 
+function verifyCsvChecksum(metadata, csvSha256) {
+  if (metadata.csvSha256 && metadata.csvSha256 !== csvSha256) {
+    throw new Error(csvSha256
+      ? 'The GIS metadata checksum does not match the current elevation CSV.'
+      : 'The current elevation CSV checksum cannot be verified.');
+  }
+}
+
 export function parseRasterMetadata(text, grid, csvSha256) {
   if (text.length > MAX_METADATA_BYTES || new TextEncoder().encode(text).length > MAX_METADATA_BYTES) {
     throw new Error('The GIS metadata exceeds the 4 MiB limit.');
@@ -109,24 +117,22 @@ export function parseRasterMetadata(text, grid, csvSha256) {
     throw new Error('The GIS metadata must be valid JSON.');
   }
   const metadata = normalizeMetadata(value, grid);
-  if (metadata.csvSha256 && metadata.csvSha256 !== csvSha256) {
-    throw new Error(csvSha256
-      ? 'The GIS metadata checksum does not match the current elevation CSV.'
-      : 'The current elevation CSV checksum cannot be verified.');
-  }
+  verifyCsvChecksum(metadata, csvSha256);
   return metadata;
 }
 
 export function buildRasterMetadata(grid, metadata, csvSha256, elevationUnit, selection) {
-  return normalizeMetadata({
+  const output = normalizeMetadata({
     ...metadata,
     schema,
     width: grid.width,
     height: grid.height,
-    csvSha256,
+    csvSha256: metadata ? metadata.csvSha256 : csvSha256,
     elevationUnit,
     selection,
   }, grid);
+  verifyCsvChecksum(output, csvSha256);
+  return output;
 }
 
 export async function sha256Hex(bytes) {

@@ -76,6 +76,11 @@ def metadata_text(value, limit, label):
 
 
 def spatial_metadata(raster, band, payload, unit_override, datum_override):
+    if raster.gcps[0] or raster.tags(ns="RPC"):
+        raise ValueError(
+            "GIS metadata supports affine georeferencing. Warp GCP or RPC imagery to an affine "
+            "GeoTIFF before using --metadata, or omit --metadata for elevation values only."
+        )
     crs, vertical_datum, vertical_unit = coordinate_references(raster.crs)
     unit = unit_override if unit_override is not None else raster.units[band - 1] or vertical_unit
     datum = datum_override if datum_override is not None else vertical_datum

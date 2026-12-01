@@ -41,6 +41,25 @@ test('metadata rejects a footprint mismatch, a changed CSV, and a degenerate aff
   assert.throws(() => parseRasterMetadata(' '.repeat(MAX_METADATA_BYTES + 1), grid, null), /4 MiB/i);
 });
 
+test('dimensions-only spatial metadata stays unbound on export', () => {
+  const fingerprint = source.csvSha256;
+  const { csvSha256, ...withoutChecksum } = source;
+  for (const input of [withoutChecksum, { ...withoutChecksum, csvSha256: null }]) {
+    const parsed = parseRasterMetadata(JSON.stringify(input), grid, fingerprint);
+    const exported = buildRasterMetadata(grid, parsed, fingerprint, 'm', scenario);
+    assert.deepEqual(exported, { ...input, csvSha256: null, selection: scenario });
+  }
+});
+
+test('a fresh scenario export binds to its input and refuses stale spatial metadata', () => {
+  const fingerprint = source.csvSha256;
+  const output = buildRasterMetadata(grid, undefined, fingerprint, 'm', scenario);
+  assert.equal(output.csvSha256, fingerprint);
+  assert.equal(output.crs, null);
+  const metadata = parseRasterMetadata(JSON.stringify(source), grid, fingerprint);
+  assert.throws(() => buildRasterMetadata(grid, metadata, '0'.repeat(64), 'm', scenario), /checksum/i);
+});
+
 test('the bundled Sherman Island sidecar describes the shipped elevation matrix', async () => {
   const input = readFileSync(new URL('../data/sherman-island.csv', import.meta.url));
   const text = readFileSync(new URL('../data/sherman-island.grid.json', import.meta.url), 'utf8');
