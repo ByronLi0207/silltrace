@@ -1,0 +1,11 @@
+{
+  "name": "silltrace-browser-smoke",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
+  }
+}
