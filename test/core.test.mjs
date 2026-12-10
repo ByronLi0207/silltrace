@@ -51,6 +51,7 @@ test('parseGrid accepts BOM, CRLF, scientific notation, and missing cells', () =
 test('parseGrid keeps a blank single-column row and discards one terminal line ending', () => {
   assert.deepEqual(Array.from(parseGrid('1\n\n2\n').elevations), [1, NaN, 2]);
   assert.deepEqual(Array.from(parseGrid('1\n\n').elevations), [1, NaN]);
+  assert.deepEqual(Array.from(parseGrid('\uFEFF  \r\n0\r\n').elevations), [NaN, 0]);
   assert.deepEqual(Array.from(parseGrid('1,2\n,\n').elevations), [1, 2, NaN, NaN]);
 });
 
@@ -66,9 +67,19 @@ test('parseGrid rejects malformed data with actionable positions', () => {
 });
 
 test('parseGrid reports the first missing or extra column on a ragged row', () => {
-  assert.throws(() => parseGrid('1,2,3\r\n4,5\r\n'), /row 2, column 3.*missing/i);
-  assert.throws(() => parseGrid('1,2\r\n3,4,5,6\r\n'), /row 2, column 3.*extra/i);
+  assert.throws(() => parseGrid('1,2,3\r\n4,5\r\n'), /row 2, column 3.*missing.*empty (field|cell).*NA/i);
+  assert.throws(() => parseGrid('1,2\r\n3,4,5,6\r\n'), /row 2, column 3.*extra.*thousands separator/i);
   assert.throws(() => parseGrid('1,2\r\n\r\n3,4\r\n'), /row 2, column 2.*missing/i);
+});
+
+test('parseGrid locates a leading blank row in a wider grid', () => {
+  const csv = '\uFEFF \r\n1201.5,NA,1202\r\n1200.5,,1203\r\n';
+  assert.throws(() => parseGrid(csv), /row 1, column 2.*missing.*3 comma-separated cells/i);
+});
+
+test('parseGrid explains how to fix a header in the elevation grid', () => {
+  const csv = '\uFEFF North Elevation , east ELEVATION , Field notes \r\n1201.5,NA,1202\r\n';
+  assert.throws(() => parseGrid(csv), /row 1, column 1.*remove.*header/i);
 });
 
 test('parseGrid identifies a quoted thousands separator before counting columns', () => {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,6 +30,30 @@ test('a cell outside the grid is a usage error', () => {
   const { status, stderr } = run(grid, '--source', '5,60', '--target', '500,60');
   assert.equal(status, 2);
   assert.match(stderr, /inside the 200 x 120 grid/);
+});
+
+test('a negative water level can follow --level as a separate argument', () => {
+  const { status, stdout, stderr } = run(grid, '--source', '5,60', '--target', '150,60', '--level', '-2.5');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^At water level -2\.5: /m);
+});
+
+test('missing cells used for route endpoints explain which cell to replace', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'missing.csv');
+  writeFileSync(path, '0,NA,1\n');
+
+  for (const [source, target, diagnostic] of [
+    ['1,0', '0,0', /source cell \(1, 0\) has no elevation.*choose.*--source/i],
+    ['0,0', '1,0', /target cell \(1, 0\) has no elevation.*choose.*--target/i],
+    ['0,0', '2,0', /target cell \(2, 0\).*cannot be reached.*source cell \(0, 0\).*choose.*--target/i],
+  ]) {
+    const { status, stdout, stderr } = run(path, '--source', source, '--target', target, '--route');
+    assert.equal(status, 2);
+    assert.equal(stdout, '');
+    assert.match(stderr, diagnostic);
+  }
 });
 
 const drainage = fileURLToPath(new URL('../examples/drainage-basin.tif', import.meta.url));
@@ -167,4 +192,87 @@ test('a corrupt or non-square GeoTIFF produces no ASCII grid', (t) => {
     assert.equal(stdout, '');
     assert.match(stderr, diagnostic);
   }
+});
+
+function copyDrainage(t) {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'drainage-basin.tif');
+  writeFileSync(path, readFileSync(drainage));
+  return path;
+}
+
+test('a GeoTIFF with an external validity mask is rejected in both modes', (t) => {
+  const path = copyDrainage(t);
+  const mask = new URL('./fixtures/drainage-basin.tif.msk', import.meta.url);
+  writeFileSync(path + '.msk', readFileSync(mask));
+  for (const mode of [['--mask'], ['--target', '5,0']]) {
+    const { status, stdout, stderr } = run(path, '--source', '0,0', '--level', '1203', ...mode);
+    assert.equal(status, 2);
+    assert.equal(stdout, '');
+    assert.match(stderr, /external GeoTIFF masks.*re-export.*NoData/i);
+  }
+});
+
+test('a GeoTIFF with auxiliary elevation metadata does not use the raw samples', (t) => {
+  const path = copyDrainage(t);
+  for (const metadata of ['<Scale>0.25</Scale>', '<Offset>100</Offset>', '<NoDataValue>1201</NoDataValue>']) {
+    writeFileSync(path + '.aux.xml',
+      `<PAMDataset><PAMRasterBand band="1">${metadata}</PAMRasterBand></PAMDataset>\n`);
+    for (const mode of [['--mask'], ['--target', '5,0']]) {
+      const { status, stdout, stderr } = run(path, '--source', '0,0', '--level', '1203', ...mode);
+      assert.equal(status, 2, metadata);
+      assert.equal(stdout, '');
+      assert.match(stderr, /auxiliary metadata.*scale, offset or NoData.*physical elevations/i);
+    }
+  }
+});
+
+test('GeoTIFF auxiliary placement blocks only the mask when statistics accompany the TIFF', (t) => {
+  const path = copyDrainage(t);
+  const stats = '<PAMRasterBand band="1"><Metadata><MDI key="STATISTICS_MINIMUM">1200</MDI></Metadata></PAMRasterBand>';
+  const args = ['--source', '0,0', '--level', '1203'];
+  writeFileSync(path + '.aux.xml', `<PAMDataset>${stats}</PAMDataset>\n`);
+  const mask = run(path, ...args, '--mask');
+  assert.equal(mask.status, 0, mask.stderr);
+  assert.equal(readMask(mask.stdout).header.xllcorner, 608450);
+
+  writeFileSync(path + '.aux.xml', `<PAMDataset>
+  <GeoTransform>608400, 2, 0, 5442220, 0, -2</GeoTransform>
+  ${stats}
+</PAMDataset>\n`);
+  const blocked = run(path, ...args, '--mask');
+  assert.equal(blocked.status, 2);
+  assert.equal(blocked.stdout, '');
+  assert.match(blocked.stderr, /auxiliary georeferencing.*re-export/i);
+  const route = run(path, ...args, '--target', '1,0');
+  assert.equal(route.status, 0, route.stderr);
+  assert.match(route.stdout, /Connects at water level: 1201/);
+});
+
+test('a sparse GeoTIFF identifies the omitted tile and explains how to re-export', () => {
+  const sparse = fileURLToPath(new URL('./fixtures/sparse-basin.tif', import.meta.url));
+  const { status, stdout, stderr } = run(sparse, '--source', '0,0', '--level', '7', '--mask');
+  assert.equal(status, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /tile at row 17, column 1.*re-export.*SPARSE_OK=FALSE/i);
+});
+
+test('a GeoTIFF without placement explains how to make a mask exportable', () => {
+  const raster = fileURLToPath(new URL('./fixtures/unreferenced-dem.tif', import.meta.url));
+  const { status, stdout, stderr } = run(raster, '--source', '0,0', '--level', '50', '--mask');
+  assert.equal(status, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /no usable georeferencing.*georeference the DEM.*re-export/i);
+});
+
+test('closing a mask output pipe early exits quietly', async () => {
+  const child = spawn(process.execPath, [cli, drainage, '--source', '0,0', '--level', '1203', '--mask']);
+  child.stdout.destroy();
+  child.stderr.setEncoding('utf8');
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const [status] = await once(child, 'close');
+  assert.equal(status, 0, stderr);
+  assert.equal(stderr, '');
 });

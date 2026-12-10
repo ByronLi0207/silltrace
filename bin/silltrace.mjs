@@ -5,6 +5,10 @@ import { parseGrid, solve, summarize, trace } from '../src/core.mjs';
 import { routeCsv } from '../src/export.mjs';
 import { asciiMask, readGeoTiff } from '../src/geotiff.mjs';
 
+process.stdout.on('error', (error) => {
+  if (error.code !== 'EPIPE') throw error;
+});
+
 const usage = `Usage:
   silltrace GRID --source COL,ROW --target COL,ROW [options]
   silltrace GRID.tif --source COL,ROW --level VALUE --mask [--neighbors 4|8]
@@ -26,8 +30,17 @@ function fail(message, showUsage = true) {
 }
 
 let values, positionals;
+const args = process.argv.slice(2);
+// parseArgs treats a separate value starting with a dash as an option.
+for (let index = 0; index + 1 < args.length && args[index] !== '--'; index++) {
+  const next = args[index + 1];
+  if (args[index] === '--level' && next.startsWith('-') && Number.isFinite(Number(next))) {
+    args.splice(index, 2, `--level=${next}`);
+  }
+}
 try {
   ({ values, positionals } = parseArgs({
+    args,
     allowPositionals: true,
     options: {
       source: { type: 'string' }, target: { type: 'string' },
@@ -82,7 +95,12 @@ const neighbors = Number(values.neighbors);
 if (neighbors !== 4 && neighbors !== 8) fail('--neighbors must be 4 or 8');
 const source = cell(values.source, 'source');
 const target = values.target ? cell(values.target, 'target') : null;
-if (Number.isNaN(grid.elevations[source])) fail(`source cell ${at(source)} has no elevation`, false);
+if (Number.isNaN(grid.elevations[source])) {
+  fail(`source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
+}
+if (values.route && !values.mask && Number.isNaN(grid.elevations[target])) {
+  fail(`target cell ${at(target)} has no elevation. Choose a --target cell with an elevation.`, false);
+}
 
 let result, route;
 try {
@@ -95,7 +113,10 @@ try {
 if (values.mask) {
   process.stdout.write(asciiMask(result, level, placement));
 } else if (values.route) {
-  if (!route) fail('the target cannot be reached from the source');
+  if (!route) {
+    fail(`target cell ${at(target)} cannot be reached from source cell ${at(source)}. `
+      + 'Choose a --target in the same region of valid cells.', false);
+  }
   process.stdout.write(routeCsv(grid, route));
 } else {
   console.log(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);

@@ -76,6 +76,25 @@ function checkImageDirectories(bytes, main, offset, littleEndian) {
   }
 }
 
+function checkCompanionFiles(path, needsPlacement) {
+  if (statSync(path + '.msk', { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('External GeoTIFF masks are unsupported. Re-export the DEM with invalid cells set to an embedded NoData value.');
+  }
+  const auxiliaryPath = path + '.aux.xml';
+  const file = statSync(auxiliaryPath, { throwIfNoEntry: false });
+  if (!file?.isFile()) return;
+  if (file.size > MAX_BYTES) {
+    throw new Error('The GeoTIFF auxiliary metadata exceeds 16 MiB. Re-export the DEM as a self-contained GeoTIFF.');
+  }
+  const metadata = readFileSync(auxiliaryPath, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  if (/<(?:Scale|Offset|NoDataValue)[\s/>]/.test(metadata)) {
+    throw new Error('GeoTIFF auxiliary metadata supplies scale, offset or NoData. Re-export with physical elevations and an embedded NoData value for any missing cells.');
+  }
+  if (needsPlacement && /<GeoTransform[\s/>]/.test(metadata)) {
+    throw new Error('Auxiliary georeferencing is unsupported for --mask. Re-export with georeferencing embedded in the GeoTIFF.');
+  }
+}
+
 function rasterRegistration(directory) {
   const keys = directory.tag(TAG.geoKeys, [3]);
   if (!keys) return 1;
@@ -105,7 +124,7 @@ function asciiPlacement(directory, height) {
     const scale = tag(TAG.pixelScale, [12]);
     const tie = tag(TAG.tiepoint, [12]);
     if (scale?.length !== 3 || tie?.length !== 6) {
-      throw new Error('ASCII grids require GeoTIFF pixel size and a single tiepoint or an affine transform.');
+      throw new Error('The GeoTIFF has no usable georeferencing. Georeference the DEM and re-export it as a north-up GeoTIFF with square cells.');
     }
     [dx, dy] = scale;
     x = tie[3] - tie[0] * dx;
@@ -174,7 +193,12 @@ function readSamples(bytes, directory, littleEndian, width, height) {
     const usedColumns = Math.min(blockWidth, width - left);
     const expected = rowBytes * (tiled ? blockHeight : usedRows);
     const label = `GeoTIFF ${tiled ? 'tile' : 'strip'} at row ${top + 1}, column ${left + 1}`;
-    if (offsets[index] < 8 || byteCounts[index] === 0) throw new Error(`${label} has no sample data.`);
+    if (offsets[index] === 0 && byteCounts[index] === 0) {
+      throw new Error(`${label} has no stored samples. Re-export with sparse storage disabled (GDAL: SPARSE_OK=FALSE).`);
+    }
+    if (offsets[index] < 8 || byteCounts[index] === 0) {
+      throw new Error(`${label} has invalid sample offsets or byte counts. Re-export the DEM.`);
+    }
     let block = region(bytes, offsets[index], byteCounts[index], label);
     if (compression !== 1) {
       try {
@@ -215,6 +239,7 @@ function readSamples(bytes, directory, littleEndian, width, height) {
 export function readGeoTiff(path, needsPlacement) {
   const file = statSync(path);
   if (!file.isFile() || file.size > MAX_BYTES) throw new Error('Use a regular GeoTIFF file of at most 16 MiB.');
+  checkCompanionFiles(path, needsPlacement);
   const bytes = readFileSync(path);
   const order = bytes.toString('ascii', 0, 2);
   const littleEndian = order === 'II';

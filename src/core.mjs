@@ -51,7 +51,7 @@ export function createGrid(width, height, elevations) {
 
 /**
  * Parse an unquoted, headerless, comma-separated raster. Ignore one terminal line
- * ending. Interior blank rows occupy one cell, and wider rows need separators.
+ * ending. A blank row represents a missing cell in a one-column raster.
  */
 export function parseGrid(text) {
   if (typeof text !== 'string') throw new TypeError('Grid CSV must be text.');
@@ -62,22 +62,28 @@ export function parseGrid(text) {
   const rows = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/, MAX_DIMENSION + 2);
   if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop();
   const height = rows.length;
-  const width = rows[0].split(',', MAX_DIMENSION + 1).length;
+  const widthRow = rows.find(row => row.trim() !== '') ?? rows[0];
+  const width = widthRow.split(',', MAX_DIMENSION + 1).length;
   checkSize(width, height);
   const elevations = new Float64Array(width * height);
 
   for (let y = 0; y < height; y++) {
     const fields = rows[y].split(',', width + 1);
     const quoted = fields.findIndex(field => field.includes('"'));
+    const headerHint = y === 0 ? ' Remove the header row if present.' : '';
     if (quoted !== -1) {
       throw new RangeError('Row ' + (y + 1) + ', column ' + (quoted + 1) +
-        ' contains a quote. Use an unquoted elevation without a thousands separator.');
+        ' contains a quote. Use an unquoted elevation without a thousands separator.' + headerHint);
     }
     if (fields.length !== width) {
       const column = Math.min(fields.length, width) + 1;
-      const problem = fields.length < width ? 'missing' : 'extra';
+      const missing = fields.length < width;
+      const problem = missing ? 'missing' : 'extra';
+      const hint = missing
+        ? 'Use an empty field or NA for each missing elevation.'
+        : 'Check the row widths and remove any thousands separators.';
       throw new RangeError('Row ' + (y + 1) + ', column ' + column + ' is ' + problem +
-        '. Expected ' + width + ' comma-separated cells.');
+        '. Expected ' + width + ' comma-separated cells. ' + hint);
     }
     for (let x = 0; x < width; x++) {
       const field = fields[x].trim();
@@ -86,7 +92,11 @@ export function parseGrid(text) {
         elevations[index] = NaN;
         continue;
       }
-      const value = DECIMAL.test(field) ? Number(field) : Infinity;
+      if (!DECIMAL.test(field)) {
+        throw new RangeError('Invalid elevation at row ' + (y + 1) + ', column ' + (x + 1) +
+          '. Use a decimal number or NA for missing data.' + headerHint);
+      }
+      const value = Number(field);
       checkElevation(value, y + 1, x + 1);
       elevations[index] = value;
     }
