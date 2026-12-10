@@ -10,7 +10,7 @@ const TAG = {
   rowsPerStrip: 278, stripBytes: 279, predictor: 317, tileWidth: 322,
   tileHeight: 323, tileOffsets: 324, tileBytes: 325, subDirectories: 330,
   sampleFormat: 339, pixelScale: 33550, tiepoint: 33922, transform: 34264,
-  geoKeys: 34735, gdalMetadata: 42112, noData: 42113,
+  geoKeys: 34735, geoDoubles: 34736, geoAscii: 34737, gdalMetadata: 42112, noData: 42113,
 };
 const TIFF_TYPES = {
   2: [1, 'getUint8'], 3: [2, 'getUint16'], 4: [4, 'getUint32'],
@@ -36,17 +36,25 @@ function readDirectory(bytes, offset, littleEndian) {
     entries.set(id, entry);
   }
 
-  function tag(id, types = [3, 4]) {
+  function field(id, types = [3, 4]) {
     const entry = entries.get(id);
     if (entry === undefined) return undefined;
     const type = data.getUint16(entry + 2, littleEndian);
     const length = data.getUint32(entry + 4, littleEndian);
     if (!types.includes(type) || length === 0) throw new Error(`Invalid GeoTIFF tag ${id}.`);
-    const [size, getter] = TIFF_TYPES[type];
+    const [size] = TIFF_TYPES[type];
     const start = length * size <= 4 ? entry + 8 : data.getUint32(entry + 8, littleEndian);
-    const raw = region(bytes, start, length * size, `Tag ${id}`);
+    return { id, type, count: length, bytes: region(bytes, start, length * size, `Tag ${id}`) };
+  }
+
+  function tag(id, types) {
+    const entry = field(id, types);
+    if (!entry) return undefined;
+    const { type, count, bytes: raw } = entry;
     if (type === 2) return raw.toString('ascii').replace(/\0.*$/s, '').trim();
-    return Array.from({ length }, (_, index) => data[getter](start + index * size, littleEndian));
+    const [size, getter] = TIFF_TYPES[type];
+    const start = raw.byteOffset - bytes.byteOffset;
+    return Array.from({ length: count }, (_, index) => data[getter](start + index * size, littleEndian));
   }
 
   function scalar(id, fallback) {
@@ -56,7 +64,7 @@ function readDirectory(bytes, offset, littleEndian) {
     return values[0];
   }
 
-  return { tag, scalar, has: id => entries.has(id), next: data.getUint32(offset + 2 + count * 12, littleEndian) };
+  return { field, tag, scalar, has: id => entries.has(id), next: data.getUint32(offset + 2 + count * 12, littleEndian) };
 }
 
 function checkImageDirectories(bytes, main, offset, littleEndian) {
@@ -76,7 +84,7 @@ function checkImageDirectories(bytes, main, offset, littleEndian) {
   }
 }
 
-function checkCompanionFiles(path, needsPlacement) {
+function checkCompanionFiles(path, needsPlacement, needsGeoreferencing) {
   if (statSync(path + '.msk', { throwIfNoEntry: false })?.isFile()) {
     throw new Error('External GeoTIFF masks are unsupported. Re-export the DEM with invalid cells set to an embedded NoData value.');
   }
@@ -89,6 +97,9 @@ function checkCompanionFiles(path, needsPlacement) {
   const metadata = readFileSync(auxiliaryPath, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   if (/<(?:Scale|Offset|NoDataValue)[\s/>]/.test(metadata)) {
     throw new Error('GeoTIFF auxiliary metadata supplies scale, offset or NoData. Re-export with physical elevations and an embedded NoData value for any missing cells.');
+  }
+  if (needsGeoreferencing && /<(?:GeoTransform|SRS|GCPList)[\s/>]/.test(metadata)) {
+    throw new Error('GeoTIFF auxiliary metadata supplies georeferencing. Re-export the DEM with the transform and CRS embedded.');
   }
   if (needsPlacement && /<GeoTransform[\s/>]/.test(metadata)) {
     throw new Error('Auxiliary georeferencing is unsupported for --mask. Re-export with georeferencing embedded in the GeoTIFF.');
@@ -141,6 +152,50 @@ function asciiPlacement(directory, height) {
   const south = y - height * dy;
   if (![x, south].every(Number.isFinite)) throw new Error('Invalid GeoTIFF grid coordinates.');
   return { x, south, cellSize: dx };
+}
+
+function readGeoreferencing(directory, littleEndian) {
+  const { field, tag } = directory;
+  const matrix = tag(TAG.transform, [12]);
+  const hint = 'Re-export the DEM with an embedded, invertible affine transform.';
+  let x, y, a, b, d, e;
+  if (matrix) {
+    if (matrix.length !== 16 || !matrix.every(Number.isFinite) ||
+        matrix[12] || matrix[13] || matrix[14] || matrix[15] !== 1) {
+      throw new Error(`Invalid GeoTIFF affine transform. ${hint}`);
+    }
+    [a, b, , x, d, e, , y] = matrix;
+  } else {
+    const scale = tag(TAG.pixelScale, [12]);
+    const tie = tag(TAG.tiepoint, [12]);
+    if (scale?.length !== 3 || tie?.length !== 6 || !scale.every(Number.isFinite) || !tie.every(Number.isFinite)) {
+      throw new Error(`The GeoTIFF has no usable georeferencing. ${hint}`);
+    }
+    a = scale[0];
+    e = -scale[1];
+    b = d = 0;
+    x = tie[3] - tie[0] * a;
+    y = tie[4] - tie[1] * e;
+  }
+  const determinant = a * e - b * d;
+  if (![x, y, determinant].every(Number.isFinite) || determinant === 0) {
+    throw new Error(`Invalid GeoTIFF affine transform. ${hint}`);
+  }
+  const pixelOffset = rasterRegistration(directory) === 2 ? 0.5 : 0;
+  const tags = [
+    field(TAG.pixelScale, [12]), field(TAG.tiepoint, [12]), field(TAG.transform, [12]),
+    field(TAG.geoKeys, [3]), field(TAG.geoDoubles, [12]), field(TAG.geoAscii, [2]), field(TAG.noData, [2]),
+  ].filter(Boolean);
+  return { littleEndian, tags, noData: tag(TAG.noData, [2]), transform: [x, a, b, y, d, e], determinant, pixelOffset };
+}
+
+export function mapToCell({ transform: [x, a, b, y, d, e], determinant, pixelOffset }, mapX, mapY) {
+  const dx = mapX - x;
+  const dy = mapY - y;
+  // PixelIsPoint anchors the transform at a sample center instead of a corner.
+  const column = Math.floor((e * dx - b * dy) / determinant + pixelOffset);
+  const row = Math.floor((a * dy - d * dx) / determinant + pixelOffset);
+  return [column, row];
 }
 
 function readSamples(bytes, directory, littleEndian, width, height) {
@@ -236,10 +291,10 @@ function readSamples(bytes, directory, littleEndian, width, height) {
   return elevations;
 }
 
-export function readGeoTiff(path, needsPlacement) {
+export function readGeoTiff(path, needsPlacement, needsGeoreferencing = false) {
   const file = statSync(path);
   if (!file.isFile() || file.size > MAX_BYTES) throw new Error('Use a regular GeoTIFF file of at most 16 MiB.');
-  checkCompanionFiles(path, needsPlacement);
+  checkCompanionFiles(path, needsPlacement, needsGeoreferencing);
   const bytes = readFileSync(path);
   const order = bytes.toString('ascii', 0, 2);
   const littleEndian = order === 'II';
@@ -260,8 +315,9 @@ export function readGeoTiff(path, needsPlacement) {
   }
   checkImageDirectories(bytes, directory, offset, littleEndian);
   const placement = needsPlacement ? asciiPlacement(directory, height) : null;
+  const georeferencing = needsGeoreferencing ? readGeoreferencing(directory, littleEndian) : null;
   const grid = createGrid(width, height, readSamples(bytes, directory, littleEndian, width, height));
-  return { grid, placement };
+  return { grid, placement, georeferencing };
 }
 
 export function asciiMask(result, level, { x, south, cellSize }) {

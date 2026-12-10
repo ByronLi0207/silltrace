@@ -79,6 +79,24 @@ Use a single-band classic GeoTIFF up to 16 MiB and 250,000 cells, with at most 1
 
 Use a self-contained GeoTIFF with embedded georeferencing for `--mask`. Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
 
+## Map coordinates and GeoTIFF output
+
+Run this from the root of a cloned repository. The synthetic DEM has two low inlets separated by a berm. [Example DEM](examples/two-inlets.tif)
+
+```sh
+npx github:ByronLi0207/silltrace examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif
+```
+
+```text
+34 cells connected at water level 3.2. Wrote connected.tif.
+```
+
+Use `X,Y` in the DEM's CRS and repeat `--source-xy` for multiple inlets. `--mask-tif` also accepts `--source COL,ROW`.
+Use a self-contained GeoTIFF with an embedded affine transform. Open `connected.tif` alongside the DEM in GIS. The mask keeps the DEM's transform and CRS tags.
+
+The output has one Float32 band. Connected cells are 1 and other valid cells are 0. Missing cells keep their NoData value unless it would match 0 or 1, in which case they use -9999. Untagged missing cells use NaN.
+Use `--details` to see the source cells and class counts. Choose a new path for each mask.
+
 ## Input format
 
 A CSV contains one grid row per line with the same number of fields on every row. Remove headers, attribute columns, quotes, and thousands separators. Use a decimal point. To keep a missing cell in place, use an empty field or `NA`. Use `NA` in each column of a fully missing row. Missing cells block water. CSV files can be up to 8 MiB, and grids can have up to 250,000 cells and 1,000 cells per side.
