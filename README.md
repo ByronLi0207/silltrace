@@ -42,7 +42,7 @@ The last line counts cells by connection status at 2 m.
 
 ## More commands
 
-Run these from the repository root. The guide gives the setup for each task.
+Run these from the repository root with unused output paths. The guide gives the setup for each task.
 
 | Task | Command | Guide |
 | --- | --- | --- |
@@ -51,9 +51,10 @@ Run these from the repository root. The guide gives the setup for each task.
 | Save an ASCII mask | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --mask > connected.asc` | [Save an ASCII mask](docs/usage.md#save-an-ascii-mask) |
 | Find a route on a GeoTIFF | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --target 4,3 --level 1203` | [Find a route on a GeoTIFF](docs/usage.md#find-a-route-on-a-geotiff) |
 | Save a mask from two inlets | `node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif` | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) |
-| Save first connection levels on the original grid | `npx github:ByronLi0207/silltrace dem.tif --source-xy 608451,5442099 --threshold-tif first-connected.tif` | [Screen a work area](docs/usage.md#screen-a-work-area) |
+| Save first connection levels on the original grid | `node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --threshold-tif first-connected.tif` | [Screen a work area](docs/usage.md#screen-a-work-area) |
+| Screen facilities at one water level | `node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --assets examples/drainage-assets.csv --level 1204 --elevation-unit m --vertical-datum 'Example datum' --report screening.csv` | [Screen a work area](docs/usage.md#screen-a-work-area) |
 | Convert a GeoTIFF to CSV | `uv run --script scripts/geotiff_to_csv.py examples/drainage-basin.tif drainage-basin.csv` | [Convert a GeoTIFF to CSV](docs/usage.md#convert-a-geotiff-to-csv) |
-| Check a low point on a lidar tile | `npx github:ByronLi0207/silltrace luling.tif --source-xy 3623773,507375 --target-xy 3623953,507195 --level 0.9` | [Luling lidar case](docs/case-luling.md) |
+| Check a low point on a lidar tile | `node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --target-xy 3623953,507195 --level 0.9` | [Luling lidar case](docs/case-luling.md) |
 
 ## Input format
 

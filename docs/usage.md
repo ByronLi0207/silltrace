@@ -135,24 +135,32 @@ The threshold GeoTIFF gives the first water level that reaches each cell. Missin
 Use the same inlet and a facility CSV to write one report. The program solves the DEM once for all facilities and levels.
 
 ```sh
-node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --assets examples/drainage-assets.csv --levels 1203,1204 --elevation-unit m --vertical-datum 'Example datum' --report screening.csv
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --assets examples/drainage-assets.csv --levels 1203,1204 --elevation-unit m --vertical-datum 'Example datum' --report screening-levels.csv
 ```
 
 ```text
-4 assets screened. At 1203 m: 1 connected. At 1204 m: 2 connected. Wrote screening.csv.
+4 assets screened at 2 water levels. Wrote screening-levels.csv.
 ```
 
-These two CSV rows show the change at the culvert inlet.
+Use `--report screening.md` for Markdown. These two rows show the change at the culvert inlet.
 
-```csv
-Asset ID,Asset type,Survey date,Easting (m),Northing (m),Ground elevation,First connected at,Water level,Status,Elevation unit,Vertical datum,Neighbors,Source coordinates (m),Coordinate system,DEM
-DEMO-02,Culvert inlet,12/1/2026,608459,5442093,1201,1204,1203,Low but isolated,m,Example datum,4,"608451,5442099",EPSG:26910,drainage-basin.tif
-DEMO-02,Culvert inlet,12/1/2026,608459,5442093,1201,1204,1204,Connected,m,Example datum,4,"608451,5442099",EPSG:26910,drainage-basin.tif
-```
+- Elevation unit: m
+- Vertical datum: Example datum
+- Neighbors: 4
+- Source coordinates (m): 608451,5442099
+- Coordinate system: EPSG:26910
+- DEM: drainage-basin.tif
+
+| Asset ID | Asset type | Survey date | Easting (m) | Northing (m) | Ground elevation | First connected at | Water level | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DEMO-02 | Culvert inlet | 12/1/2026 | 608459 | 5442093 | 1201 | 1204 | 1203 | Low but isolated |
+| DEMO-02 | Culvert inlet | 12/1/2026 | 608459 | 5442093 | 1201 | 1204 | 1204 | Connected |
 
 Give each asset a unique `asset_id` and supply `easting_m` and `northing_m` in the DEM's projected CRS in metres. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The optional `asset_type` and `survey_date` columns are copied as text. `inspection_date` is accepted as a survey date header. An ID that starts like a spreadsheet formula gets a row and column error.
 
-Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. Use `--level 1203` for one level, or change the report path to `screening.md` for a Markdown table. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
+Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. The CSV includes the report metadata on each row and skips columns that are empty for the whole report. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
+
+For a GeoPackage with work orders, access roads, and crew assignments, load `screening.csv` from the [one-level example](../README.md#more-commands) as **Delimited Text** with **No geometry** in QGIS, then use [Join attributes by field value](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeneral.html#join-attributes-by-field-value) to match the original facility point layer's `asset_id` to the report's `Asset ID`, copy `Water level`, `First connected at`, and `Status`, and save the joined layer.
 
 ## Prepare an elevation CSV
 

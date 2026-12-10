@@ -138,8 +138,7 @@ test('the CLI screens the same asset at each water level and writes CSV or Markd
     '--elevation-unit', 'm', '--vertical-datum', 'NAVD 88'];
   const csvRun = run(...args, '--levels', '1203,1204', '--report', csv);
   assert.equal(csvRun.status, 0, csvRun.stderr);
-  assert.equal(csvRun.stdout, '1 asset screened. At 1203 m: 0 connected. At 1204 m: 1 connected. '
-    + `Wrote ${csv}.\n`);
+  assert.equal(csvRun.stdout, `1 asset screened at 2 water levels. Wrote ${csv}.\n`);
   const csvText = readFileSync(csv, 'utf8');
   assert.match(csvText, /^\uFEFFAsset ID,Asset type,Survey date,Easting \(m\),Northing \(m\),Ground elevation,First connected at,Water level,Status,/);
   // The target at column 4, row 3 is 1201, across a berm with its lowest crossing at 1204.
@@ -148,6 +147,7 @@ test('the CLI screens the same asset at each water level and writes CSV or Markd
 
   const mdRun = run(...args, '--level', '1203', '--report', markdown);
   assert.equal(mdRun.status, 0, mdRun.stderr);
+  assert.equal(mdRun.stdout, `1 asset screened at 1203 m. Wrote ${markdown}.\n`);
   assert.match(readFileSync(markdown, 'utf8'), /\| ST-007 \|.*\| Low but isolated \|/);
   const retry = run(...args, '--level', '1204', '--report', csv);
   assert.equal(retry.status, 2);

@@ -42,48 +42,66 @@ test('screening reports sources, units and hand-checked asset thresholds', () =>
   const grid = parseGrid('1,6,2,NA\n2,5,2,NA\n3,4,3,8');
   const result = solve(grid, [0]);
   const georeferencing = { transform: [0, 1, 0, 3, 0, -1], pixelOffset: 0, tags: [] };
-  const assets = parseAssets(`${header}\n001,2.5,2.5\nS-2,3.5,2.5\nS-3,4.5,2.5\nS-4,3.5,0.5`, 'assets.csv');
-  const { text, counts } = screeningReport(assets, result, georeferencing, {
+  const assets = parseAssets(`${header},asset_type\n001,2.5,2.5,\nS-2,3.5,2.5,\nS-3,4.5,2.5,\nS-4,3.5,0.5,Gate`, 'assets.csv');
+  const text = screeningReport(assets, result, georeferencing, {
     levels: [3, 4], sourceCoordinates: [[0.5, 2.5]],
     elevationUnit: 'm', verticalDatum: 'NAVD 88', dem: 'terrain.tif', format: 'csv',
   });
   // Every route going east must cross the middle ridge, whose lowest cell is 4 m.
   // Going around on the bottom row attains that level for asset 001.
-  assert.match(text, /^\uFEFFAsset ID,Asset type,Survey date,Easting \(m\),Northing \(m\),Ground elevation,First connected at,Water level,Status,Elevation unit,Vertical datum,Neighbors,Source coordinates \(m\),Coordinate system,DEM\r\n/);
-  assert.ok(text.includes('001,,,2.5,2.5,2,4,3,Low but isolated,m,NAVD 88,4,"0.5,2.5",See DEM,terrain.tif\r\n'));
-  assert.ok(text.includes('001,,,2.5,2.5,2,4,4,Connected,m,NAVD 88,4,'));
-  assert.ok(text.includes('S-2,,,3.5,2.5,,,4,Missing elevation,'));
-  assert.ok(text.includes('S-3,,,4.5,2.5,,,4,Outside the DEM,'));
-  assert.ok(text.includes('S-4,,,3.5,0.5,8,8,4,Above the water,'));
+  assert.match(text, /^\uFEFFAsset ID,Asset type,Easting \(m\),Northing \(m\),Ground elevation,First connected at,Water level,Status,Elevation unit,Vertical datum,Neighbors,Source coordinates \(m\),Coordinate system,DEM\r\n/);
+  assert.ok(text.includes('001,,2.5,2.5,2,4,3,Low but isolated,m,NAVD 88,4,"0.5,2.5",See DEM,terrain.tif\r\n'));
+  assert.ok(text.includes('001,,2.5,2.5,2,4,4,Connected,m,NAVD 88,4,'));
+  assert.ok(text.includes('S-2,,3.5,2.5,,,4,Missing elevation,'));
+  assert.ok(text.includes('S-3,,4.5,2.5,,,4,Outside the DEM,'));
+  assert.ok(text.includes('S-4,Gate,3.5,0.5,8,8,4,Above the water,'));
   assert.equal(text.trimEnd().split('\r\n').length, 9);
-  assert.deepEqual(counts, [
-    { connected: 0, isolated: 1, above: 1, missing: 1, outside: 1 },
-    { connected: 1, isolated: 0, above: 1, missing: 1, outside: 1 },
-  ]);
+});
+
+test('screening CSV omits elevations when all assets are outside the DEM', () => {
+  const grid = parseGrid('0,2,0');
+  const georeferencing = { transform: [0, 1, 0, 1, 0, -1], pixelOffset: 0, tags: [] };
+  const assets = parseAssets(`${header}\nST-1,4.5,0.5`, 'assets.csv');
+  const text = screeningReport(assets, solve(grid, [0]), georeferencing, {
+    levels: [2], sourceCoordinates: [[0.5, 0.5]],
+    elevationUnit: 'm', verticalDatum: 'Local', dem: 'terrain.tif', format: 'csv',
+  });
+  assert.equal(text, '\uFEFFAsset ID,Easting (m),Northing (m),Water level,Status,Elevation unit,'
+    + 'Vertical datum,Neighbors,Source coordinates (m),Coordinate system,DEM\r\n'
+    + 'ST-1,4.5,0.5,2,Outside the DEM,m,Local,4,"0.5,0.5",See DEM,terrain.tif\r\n');
 });
 
 test('screening CSV preserves text, records all inlets and shields formula-like attributes', () => {
   const grid = parseGrid('0,2,0');
   const georeferencing = { transform: [0, 1, 0, 1, 0, -1], pixelOffset: 0, tags: [] };
   const assets = parseAssets(`${header},asset_type,survey_date\n000018,1.5,0.5,"+Gate, west",2026-12-10`, 'assets.csv');
-  const { text } = screeningReport(assets, solve(grid, [0, 2]), georeferencing, {
+  const text = screeningReport(assets, solve(grid, [0, 2]), georeferencing, {
     levels: [2], sourceCoordinates: [[0.5, 0.5], [2.5, 0.5]],
     elevationUnit: 'm', verticalDatum: 'Local', dem: 'terrain.tif', format: 'csv',
   });
   assert.ok(text.includes(`000018,"'+Gate, west",2026-12-10,1.5,0.5,2,2,2,Connected,m,Local,4,"0.5,0.5 / 2.5,0.5"`));
 });
 
-test('screening supports Markdown tables and includes the projected CRS', () => {
+test('Markdown screening puts run metadata above the asset rows', () => {
   const dem = 'examples/drainage-basin.tif';
   const { grid, georeferencing } = readGeoTiff(dem, false, true);
   const assets = parseAssets(`${header},asset_type\nST-1,608451,5442099,"Gate | <east>"`, 'assets.csv');
-  const { text } = screeningReport(assets, solve(grid, [0]), georeferencing, {
-    levels: [1203], sourceCoordinates: [[608451, 5442099]],
+  const text = screeningReport(assets, solve(grid, [0]), georeferencing, {
+    levels: [1203, 1204], sourceCoordinates: [[608451, 5442099]],
     elevationUnit: 'm', verticalDatum: 'Local', dem, format: 'md',
   });
-  assert.match(text, /^\| Asset ID \| Asset type \| Survey date \|/);
-  assert.match(text, /\| ST-1 \| Gate \\\| &lt;east&gt; \|/);
-  assert.match(text, /\| EPSG:26910 \| examples\/drainage-basin\.tif \|/);
+  const [metadata, table] = text.trimEnd().split('\n\n');
+  assert.deepEqual(metadata.split('\n'), [
+    '- Elevation unit: m',
+    '- Vertical datum: Local',
+    '- Neighbors: 4',
+    '- Source coordinates (m): 608451,5442099',
+    '- Coordinate system: EPSG:26910',
+    '- DEM: examples/drainage-basin.tif',
+  ]);
+  assert.match(table, /^\| Asset ID \| Asset type \| Survey date \| Easting \(m\) \| Northing \(m\) \| Ground elevation \| First connected at \| Water level \| Status \|\n/);
+  assert.match(table, /^\| ST-1 \| Gate \\\| &lt;east&gt; \|.*\| 1203 \| Connected \|$/m);
+  assert.match(table, /^\| ST-1 \| Gate \\\| &lt;east&gt; \|.*\| 1204 \| Connected \|$/m);
 });
 
 test('a feet-based DEM cannot be joined to metre coordinates', () => {

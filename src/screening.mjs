@@ -6,9 +6,12 @@ const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const THOUSANDS = /^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/;
 const FORMULA = /^\s*[=+@\-＝＋＠－]/u;
 
-const HEADERS = [
+const ASSET_HEADERS = [
   'Asset ID', 'Asset type', 'Survey date', 'Easting (m)', 'Northing (m)',
   'Ground elevation', 'First connected at', 'Water level', 'Status',
+];
+
+const PARAMETER_HEADERS = [
   'Elevation unit', 'Vertical datum', 'Neighbors', 'Source coordinates (m)',
   'Coordinate system', 'DEM',
 ];
@@ -116,12 +119,19 @@ function markdownField(value) {
     .replace(/[\\`*_~|\[\]]/g, '\\$&').replace(/\r\n|\r|\n/g, '<br>');
 }
 
-function formatReport(rows, format) {
+function formatReport(rows, parameters, format) {
   if (format === 'md') {
+    const metadata = PARAMETER_HEADERS.map((label, index) => `- ${label}: ${markdownField(parameters[index])}`);
     const line = fields => '| ' + fields.map(markdownField).join(' | ') + ' |';
-    return [line(HEADERS), line(HEADERS.map(() => '---')), ...rows.map(line), ''].join('\n');
+    return [...metadata, '', line(ASSET_HEADERS), line(ASSET_HEADERS.map(() => '---')),
+      ...rows.map(line), ''].join('\n');
   }
-  return '\uFEFF' + [HEADERS, ...rows].map(fields => fields.map(csvField).join(',')).join('\r\n') + '\r\n';
+
+  const headers = [...ASSET_HEADERS, ...PARAMETER_HEADERS];
+  const records = rows.map(fields => [...fields, ...parameters]);
+  const columns = [...headers.keys()].filter(index => records.some(fields => fields[index] !== ''));
+  const lines = [headers, ...records].map(fields => columns.map(index => csvField(fields[index])).join(','));
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
 export function screeningReport(assets, result, georeferencing, options) {
@@ -134,7 +144,6 @@ export function screeningReport(assets, result, georeferencing, options) {
   const { grid: { width, height, elevations }, levels: thresholds, neighbors } = result;
   const sources = sourceCoordinates.map(pair => pair.join(',')).join(' / ');
   const parameters = [elevationUnit, verticalDatum, neighbors, sources, crs, dem];
-  const counts = levels.map(() => ({ connected: 0, isolated: 0, above: 0, missing: 0, outside: 0 }));
   const rows = [];
   for (const { id, type, date, x, y } of assets) {
     const [column, row] = mapToCell(georeferencing, x, y);
@@ -143,11 +152,10 @@ export function screeningReport(assets, result, georeferencing, options) {
     const z = elevations[index];
     const threshold = thresholds[index];
     const asset = [id, type, date, x, y, Number.isFinite(z) ? z : '', Number.isFinite(threshold) ? threshold : ''];
-    for (const [levelIndex, level] of levels.entries()) {
+    for (const level of levels) {
       const status = inside ? cellClass(z, threshold, level) : 'outside';
-      counts[levelIndex][status]++;
-      rows.push([...asset, level, STATUS[status], ...parameters]);
+      rows.push([...asset, level, STATUS[status]]);
     }
   }
-  return { text: formatReport(rows, format), counts };
+  return formatReport(rows, parameters, format);
 }

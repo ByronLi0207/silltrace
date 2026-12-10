@@ -335,11 +335,11 @@ if (screening) {
   } catch (error) {
     fail(error.message, false);
   }
-  writeOutput(reportPath, 'report', 'report', () => report.text);
+  writeOutput(reportPath, 'report', 'report', () => report);
   const count = `${assets.length} ${assets.length === 1 ? 'asset' : 'assets'}`;
-  const summary = reportLevels.map((water, index) =>
-    `At ${water} ${elevationUnit}: ${report.counts[index].connected} connected.`).join(' ');
-  console.log(`${count} screened. ${summary} Wrote ${reportPath}.`);
+  const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
+    : `${reportLevels.length} water levels`;
+  console.log(`${count} screened at ${waterLevels}. Wrote ${reportPath}.`);
 } else if (thresholdTiff !== undefined) {
   writeOutput(thresholdTiff, 'threshold-tif', 'GeoTIFF',
     () => geoTiffThresholds(result, georeferencing, parameters), true);
