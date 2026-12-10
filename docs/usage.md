@@ -156,11 +156,32 @@ Use `--report screening.md` for Markdown. These two rows show the change at the 
 | DEMO-02 | Culvert inlet | 12/1/2026 | 608459 | 5442093 | 1201 | 1204 | 1203 | Low but isolated |
 | DEMO-02 | Culvert inlet | 12/1/2026 | 608459 | 5442093 | 1201 | 1204 | 1204 | Connected |
 
-Give each asset a unique `asset_id` and supply `easting_m` and `northing_m` in the DEM's projected CRS in metres. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The optional `asset_type` and `survey_date` columns are copied as text. `inspection_date` is accepted as a survey date header. An ID that starts like a spreadsheet formula gets a row and column error.
+Give each asset a unique `asset_id`. For a DEM in metres, use `easting_m` and `northing_m` in the DEM's projected CRS. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The optional `asset_type` and `survey_date` columns are copied as text. `inspection_date` is accepted as a survey date header. An ID that starts like a spreadsheet formula gets a row and column error.
 
 Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. The CSV includes the report metadata on each row and skips columns that are empty for the whole report. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
 
 For a GeoPackage with work orders, access roads, and crew assignments, load `screening.csv` from the [one-level example](../README.md#more-commands) as **Delimited Text** with **No geometry** in QGIS, then use [Join attributes by field value](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeneral.html#join-attributes-by-field-value) to match the original facility point layer's `asset_id` to the report's `Asset ID`, copy `Water level`, `First connected at`, and `Status`, and save the joined layer.
+
+## Screen in US survey feet
+
+The [Luling lidar tile](case-luling.md) uses EPSG:3452. The [example facility CSV](../examples/luling-assets.csv) contains fictional facilities and work orders on this terrain.
+
+```sh
+node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets examples/luling-assets.csv --levels 0.9,1,1.2 --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report luling-screening.csv
+```
+
+```text
+4 assets screened. At 0.9 US survey ft: 1 connected. At 1 US survey ft: 2 connected. At 1.2 US survey ft: 4 connected. Wrote luling-screening.csv.
+```
+
+These fields from `luling-screening.csv` show when the example culvert connects. Heights and water levels are in US survey feet relative to NAVD88.
+
+| Asset ID | First connected at | Water level | Status |
+| --- | --- | --- | --- |
+| DEMO-LUL-01 | 0.9728107452392578 | 0.9 | Low but isolated |
+| DEMO-LUL-01 | 0.9728107452392578 | 1 | Connected |
+
+Use `easting_ftUS` and `northing_ftUS` for a GeoTIFF with an embedded projected EPSG code and US survey foot coordinate unit. Give the inlet and the asset coordinates in that same CRS. The CSV records the horizontal unit and EPSG code. Give `--elevation-unit` and `--vertical-datum` for the DEM heights, and enter water levels in that same vertical reference. Choose a `.md` report for a narrow results table with the run settings above it.
 
 ## Prepare an elevation CSV
 

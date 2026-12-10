@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseGrid, solve } from '../src/core.mjs';
 import { readGeoTiff } from '../src/geotiff.mjs';
-import { parseAssets, screeningReport } from '../src/screening.mjs';
+import { parseAssets, screeningMapUnit, screeningReport } from '../src/screening.mjs';
 
 const header = 'asset_id,easting_m,northing_m';
 
@@ -43,7 +43,7 @@ test('screening reports sources, units and hand-checked asset thresholds', () =>
   const result = solve(grid, [0]);
   const georeferencing = { transform: [0, 1, 0, 3, 0, -1], pixelOffset: 0, tags: [] };
   const assets = parseAssets(`${header},asset_type\n001,2.5,2.5,\nS-2,3.5,2.5,\nS-3,4.5,2.5,\nS-4,3.5,0.5,Gate`, 'assets.csv');
-  const text = screeningReport(assets, result, georeferencing, {
+  const { text } = screeningReport(assets, result, georeferencing, {
     levels: [3, 4], sourceCoordinates: [[0.5, 2.5]],
     elevationUnit: 'm', verticalDatum: 'NAVD 88', dem: 'terrain.tif', format: 'csv',
   });
@@ -62,7 +62,7 @@ test('screening CSV omits elevations when all assets are outside the DEM', () =>
   const grid = parseGrid('0,2,0');
   const georeferencing = { transform: [0, 1, 0, 1, 0, -1], pixelOffset: 0, tags: [] };
   const assets = parseAssets(`${header}\nST-1,4.5,0.5`, 'assets.csv');
-  const text = screeningReport(assets, solve(grid, [0]), georeferencing, {
+  const { text } = screeningReport(assets, solve(grid, [0]), georeferencing, {
     levels: [2], sourceCoordinates: [[0.5, 0.5]],
     elevationUnit: 'm', verticalDatum: 'Local', dem: 'terrain.tif', format: 'csv',
   });
@@ -75,7 +75,7 @@ test('screening CSV preserves text, records all inlets and shields formula-like 
   const grid = parseGrid('0,2,0');
   const georeferencing = { transform: [0, 1, 0, 1, 0, -1], pixelOffset: 0, tags: [] };
   const assets = parseAssets(`${header},asset_type,survey_date\n000018,1.5,0.5,"+Gate, west",2026-12-10`, 'assets.csv');
-  const text = screeningReport(assets, solve(grid, [0, 2]), georeferencing, {
+  const { text } = screeningReport(assets, solve(grid, [0, 2]), georeferencing, {
     levels: [2], sourceCoordinates: [[0.5, 0.5], [2.5, 0.5]],
     elevationUnit: 'm', verticalDatum: 'Local', dem: 'terrain.tif', format: 'csv',
   });
@@ -86,7 +86,7 @@ test('Markdown screening puts run metadata above the asset rows', () => {
   const dem = 'examples/drainage-basin.tif';
   const { grid, georeferencing } = readGeoTiff(dem, false, true);
   const assets = parseAssets(`${header},asset_type\nST-1,608451,5442099,"Gate | <east>"`, 'assets.csv');
-  const text = screeningReport(assets, solve(grid, [0]), georeferencing, {
+  const { text } = screeningReport(assets, solve(grid, [0]), georeferencing, {
     levels: [1203, 1204], sourceCoordinates: [[608451, 5442099]],
     elevationUnit: 'm', verticalDatum: 'Local', dem, format: 'md',
   });
@@ -107,20 +107,22 @@ test('Markdown screening puts run metadata above the asset rows', () => {
 test('a feet-based DEM cannot be joined to metre coordinates', () => {
   const dem = 'examples/luling.tif';
   const { georeferencing } = readGeoTiff(dem, false, true);
-  assert.throws(() => screeningReport([], null, georeferencing, { dem }),
-    /luling\.tif.*coordinates in metres.*reproject/i);
+  const unit = screeningMapUnit(georeferencing, dem);
+  assert.throws(() => parseAssets(`${header}\nDEMO-01,3623953,507195`, 'assets.csv', unit),
+    /assets\.csv: line 1, column 2.*easting_ftUS.*US survey ft/);
 });
 
-test('geographic and unsupported horizontal units cannot be joined to metre coordinates', () => {
+test('screening rejects geographic CRSs, unsupported units and US survey feet without a projected EPSG code', () => {
   const descriptors = [
     [1, 1, 0, 1, 1024, 0, 1, 2],
     [1, 1, 0, 2, 1024, 0, 1, 1, 3076, 0, 1, 9005],
+    [1, 1, 0, 3, 1024, 0, 1, 1, 3072, 0, 1, 32767, 3076, 0, 1, 9003],
   ];
   for (const keys of descriptors) {
     const bytes = Buffer.alloc(2 * keys.length);
     keys.forEach((word, index) => bytes.writeUInt16LE(word, 2 * index));
     const georeferencing = { littleEndian: true, tags: [{ id: 34735, bytes }] };
-    assert.throws(() => screeningReport([], null, georeferencing, { dem: 'terrain.tif', demPath: 'input/terrain.tif' }),
-      /input\/terrain\.tif.*coordinates in metres.*reproject/i);
+    assert.throws(() => screeningMapUnit(georeferencing, 'terrain.tif'),
+      /terrain\.tif.*coordinates in metres or US survey ft.*reproject/i);
   }
 });

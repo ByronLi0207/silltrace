@@ -1,20 +1,10 @@
 import { cellClass } from './core.mjs';
 import { mapToCell } from './geotiff.mjs';
-import { geoTiffEpsg, geoTiffHasNonProjectedMetres } from './geotiff-crs.mjs';
+import { geoTiffEpsg, geoTiffHasNonProjectedMetres, geoTiffMapUnit } from './geotiff-crs.mjs';
 
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const THOUSANDS = /^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/;
 const FORMULA = /^\s*[=+@\-＝＋＠－]/u;
-
-const ASSET_HEADERS = [
-  'Asset ID', 'Asset type', 'Survey date', 'Easting (m)', 'Northing (m)',
-  'Ground elevation', 'First connected at', 'Water level', 'Status',
-];
-
-const PARAMETER_HEADERS = [
-  'Elevation unit', 'Vertical datum', 'Neighbors', 'Source coordinates (m)',
-  'Coordinate system', 'DEM',
-];
 
 const STATUS = {
   connected: 'Connected', isolated: 'Low but isolated', above: 'Above the water',
@@ -43,20 +33,33 @@ function* csvRecords(text, path) {
   }
 }
 
-function coordinate(field, location) {
+function coordinate(field, location, unit) {
   const trimmed = field.trim();
   const value = THOUSANDS.test(trimmed) ? trimmed.replaceAll(',', '') : trimmed;
   if (!DECIMAL.test(value) || !Number.isFinite(Number(value))) {
-    throw new Error(`${location}: use a finite number in metres with a decimal point. `
+    throw new Error(`${location}: use a finite number in ${unit} with a decimal point. `
       + 'Quote values with thousands separators, as in "1,250.5".');
   }
   return Number(value);
 }
 
-export function parseAssets(text, path) {
+export function screeningMapUnit(georeferencing, path) {
+  const unit = geoTiffMapUnit(georeferencing);
+  if (unit === 'US survey ft' && geoTiffEpsg(georeferencing)) return unit;
+  if (!geoTiffHasNonProjectedMetres(georeferencing)) return 'm';
+  throw new Error(`${path}: use a DEM with projected map coordinates in metres or US survey ft. `
+    + 'For US survey ft, embed the horizontal EPSG code and unit in the DEM. '
+    + 'For other units, reproject the DEM and the asset coordinates.');
+}
+
+export function parseAssets(text, path, mapUnit = 'm') {
+  const suffix = mapUnit === 'm' ? 'm' : 'ftUS';
+  const unit = mapUnit === 'm' ? 'metres' : mapUnit;
+  const xName = `easting_${suffix}`;
+  const yName = `northing_${suffix}`;
   const records = csvRecords(text.replace(/^\uFEFF/, ''), path);
   const header = records.next().value;
-  if (!header) throw new Error(`${path}: line 1, column 1: add a header with asset_id, easting_m and northing_m.`);
+  if (!header) throw new Error(`${path}: line 1, column 1: add a header with asset_id, ${xName} and ${yName}.`);
   const names = header.fields.map(field => field.trim().toLowerCase()
     .replace(/[()\s_]+/g, '_').replace(/^_|_$/g, ''));
   const columns = new Map();
@@ -67,18 +70,21 @@ export function parseAssets(text, path) {
     }
     columns.set(name, index);
   }
-  const required = ['asset_id', 'easting_m', 'northing_m'];
-  for (const name of required) {
-    if (!columns.has(name)) {
-      throw new Error(`${path}: line ${header.line}, column ${names.length + 1}: add a ${name} column to the header.`);
-    }
+  if (!columns.has('asset_id')) {
+    throw new Error(`${path}: line ${header.line}, column ${names.length + 1}: add an asset_id column to the header.`);
+  }
+  for (const [axis, name] of [['easting', xName], ['northing', yName]]) {
+    if (columns.has(name.toLowerCase())) continue;
+    const other = names.findIndex(field => field === axis || field.startsWith(`${axis}_`));
+    const column = other < 0 ? names.length + 1 : other + 1;
+    throw new Error(`${path}: line ${header.line}, column ${column}: add a ${name} column with coordinates in ${unit} in the DEM CRS.`);
   }
 
   const ids = new Set();
   const assets = [];
   const idColumn = columns.get('asset_id');
-  const xColumn = columns.get('easting_m');
-  const yColumn = columns.get('northing_m');
+  const xColumn = columns.get(xName.toLowerCase());
+  const yColumn = columns.get(yName.toLowerCase());
   const typeColumn = columns.get('asset_type');
   const dateColumn = columns.get('survey_date') ?? columns.get('inspection_date');
   for (const { fields, line } of records) {
@@ -99,8 +105,8 @@ export function parseAssets(text, path) {
     ids.add(id);
     assets.push({
       id,
-      x: coordinate(fields[xColumn], `${location(xColumn)} (easting_m)`),
-      y: coordinate(fields[yColumn], `${location(yColumn)} (northing_m)`),
+      x: coordinate(fields[xColumn], `${location(xColumn)} (${xName})`, unit),
+      y: coordinate(fields[yColumn], `${location(yColumn)} (${yName})`, unit),
       type: fields[typeColumn] ?? '',
       date: fields[dateColumn] ?? '',
     });
@@ -119,32 +125,42 @@ function markdownField(value) {
     .replace(/[\\`*_~|\[\]]/g, '\\$&').replace(/\r\n|\r|\n/g, '<br>');
 }
 
-function formatReport(rows, parameters, format) {
+function formatReport(rows, parameters, format, mapUnit) {
+  const assetHeaders = [
+    'Asset ID', 'Asset type', 'Survey date', `Easting (${mapUnit})`, `Northing (${mapUnit})`,
+    'Ground elevation', 'First connected at', 'Water level', 'Status',
+  ];
   if (format === 'md') {
-    const metadata = PARAMETER_HEADERS.map((label, index) => `- ${label}: ${markdownField(parameters[index])}`);
+    const metadata = parameters.map(([label, value]) => `- ${label}: ${markdownField(value)}`);
     const line = fields => '| ' + fields.map(markdownField).join(' | ') + ' |';
-    return [...metadata, '', line(ASSET_HEADERS), line(ASSET_HEADERS.map(() => '---')),
-      ...rows.map(line), ''].join('\n');
+    const fieldsForTable = fields => mapUnit === 'm' ? fields : [fields[0], ...fields.slice(5)];
+    const headers = fieldsForTable(assetHeaders);
+    return [...metadata, '', line(headers), line(headers.map(() => '---')),
+      ...rows.map(fields => line(fieldsForTable(fields))), ''].join('\n');
   }
 
-  const headers = [...ASSET_HEADERS, ...PARAMETER_HEADERS];
-  const records = rows.map(fields => [...fields, ...parameters]);
+  const headers = [...assetHeaders, ...parameters.map(([label]) => label)];
+  const values = parameters.map(([, value]) => value);
+  const records = rows.map(fields => [...fields, ...values]);
   const columns = [...headers.keys()].filter(index => records.some(fields => fields[index] !== ''));
   const lines = [headers, ...records].map(fields => columns.map(index => csvField(fields[index])).join(','));
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
 export function screeningReport(assets, result, georeferencing, options) {
-  const { levels, sourceCoordinates, elevationUnit, verticalDatum, dem, demPath = dem, format } = options;
-  if (geoTiffHasNonProjectedMetres(georeferencing)) {
-    throw new Error(`${demPath}: use a DEM with projected map coordinates in metres. Reproject the DEM and the asset coordinates.`);
-  }
+  const { levels, sourceCoordinates, elevationUnit, verticalDatum, dem, demPath = dem, format,
+    mapUnit = screeningMapUnit(georeferencing, demPath) } = options;
   const epsg = geoTiffEpsg(georeferencing);
   const crs = epsg ? `EPSG:${epsg}` : 'See DEM';
   const { grid: { width, height, elevations }, levels: thresholds, neighbors } = result;
   const sources = sourceCoordinates.map(pair => pair.join(',')).join(' / ');
-  const parameters = [elevationUnit, verticalDatum, neighbors, sources, crs, dem];
+  const parameters = [
+    ['Elevation unit', elevationUnit], ['Vertical datum', verticalDatum], ['Neighbors', neighbors],
+    [`Source coordinates (${mapUnit})`, sources], ['Coordinate system', crs], ['DEM', dem],
+  ];
+  if (mapUnit !== 'm') parameters.push(['Horizontal unit', mapUnit]);
   const rows = [];
+  const connected = levels.map(() => 0);
   for (const { id, type, date, x, y } of assets) {
     const [column, row] = mapToCell(georeferencing, x, y);
     const inside = column >= 0 && column < width && row >= 0 && row < height;
@@ -152,10 +168,11 @@ export function screeningReport(assets, result, georeferencing, options) {
     const z = elevations[index];
     const threshold = thresholds[index];
     const asset = [id, type, date, x, y, Number.isFinite(z) ? z : '', Number.isFinite(threshold) ? threshold : ''];
-    for (const level of levels) {
+    for (const [levelIndex, level] of levels.entries()) {
       const status = inside ? cellClass(z, threshold, level) : 'outside';
       rows.push([...asset, level, STATUS[status]]);
+      if (status === 'connected') connected[levelIndex]++;
     }
   }
-  return formatReport(rows, parameters, format);
+  return { text: formatReport(rows, parameters, format, mapUnit), connected };
 }

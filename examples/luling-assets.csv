@@ -1,0 +1,6 @@
+asset_id,asset_type,easting_ftUS,northing_ftUS,inspection_date,reach_id,crew,access_road,work_order
+DEMO-LUL-01,Culvert inlet,"3,623,953","507,195",2026-12-01,Demo Reach 2,Crew 2,Demo Levee Road,DEMO-WO-01
+DEMO-LUL-02,Road low point,3623775,507375,12/1/2026,Demo Reach 1,Crew 1,Demo Gate Road,DEMO-WO-02
+
+DEMO-LUL-03,Culvert outlet,3623943,507209,2026-12-02,Demo Reach 2,Crew 2,Demo Levee Road,DEMO-WO-03
+DEMO-LUL-04,Pump platform,3624019,507077,12/2/2026,Demo Reach 3,Crew 1,Demo Pump Road,DEMO-WO-04

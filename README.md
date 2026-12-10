@@ -53,6 +53,7 @@ Run these from the repository root with unused output paths. The guide gives the
 | Save a mask from two inlets | `node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif` | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) |
 | Save first connection levels on the original grid | `node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --threshold-tif first-connected.tif` | [Screen a work area](docs/usage.md#screen-a-work-area) |
 | Screen facilities at one water level | `node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --assets examples/drainage-assets.csv --level 1204 --elevation-unit m --vertical-datum 'Example datum' --report screening.csv` | [Screen a work area](docs/usage.md#screen-a-work-area) |
+| Screen facilities in US survey feet | `node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets examples/luling-assets.csv --levels 0.9,1,1.2 --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report luling-screening.csv` | [Screen in US survey feet](docs/usage.md#screen-in-us-survey-feet) |
 | Convert a GeoTIFF to CSV | `uv run --script scripts/geotiff_to_csv.py examples/drainage-basin.tif drainage-basin.csv` | [Convert a GeoTIFF to CSV](docs/usage.md#convert-a-geotiff-to-csv) |
 | Check a low point on a lidar tile | `node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --target-xy 3623953,507195 --level 0.9` | [Luling lidar case](docs/case-luling.md) |
 

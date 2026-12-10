@@ -7,7 +7,7 @@ import { routeCsv } from '../src/export.mjs';
 import { geoTiffMask, geoTiffThresholds } from '../src/geotiff-mask.mjs';
 import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
 import { routeGeoJson } from '../src/route-geojson.mjs';
-import { parseAssets, screeningReport } from '../src/screening.mjs';
+import { parseAssets, screeningMapUnit, screeningReport } from '../src/screening.mjs';
 
 process.stdout.on('error', (error) => {
   if (error.code !== 'EPIPE') throw error;
@@ -34,7 +34,7 @@ Options:
   --mask-tif <FILE>  write the connected mask at --level to a new GeoTIFF
   --threshold-tif <FILE>  write the first connection level of each cell to a new GeoTIFF
   --route-geojson <FILE>  write the route and highest cell in the GeoTIFF CRS
-  --assets <FILE>  read facility IDs and metre coordinates from a CSV
+  --assets <FILE>  read facility IDs and DEM coordinates in metres or US survey feet from a CSV
   --levels <V1,V2>  screen facilities at these comma-separated water levels
   --report <FILE>  write the facility report as .csv or .md
   --elevation-unit <TEXT>  label the vertical unit, for example m or ft
@@ -165,7 +165,7 @@ const level = values.level === undefined ? undefined : Number(values.level);
 if (level !== undefined && (!values.level.trim() || !Number.isFinite(level))) fail('--level must be a number');
 if (!screening && values.levels !== undefined) fail('Use --levels with --assets and --report.');
 
-let reportFormat, reportLevels, assets;
+let reportFormat, reportLevels;
 if (screening) {
   if (!assetsPath?.trim() || !reportPath?.trim()) fail('Use --assets FILE with --report FILE.');
   if (!geoTiff || !coordinates) fail(`${path}: --assets needs a GeoTIFF and --source-xy X,Y.`);
@@ -189,11 +189,6 @@ if (screening) {
       fail('--levels needs distinct comma-separated numbers with decimal points, as in 3.5,4.');
     }
   }
-  try {
-    assets = parseAssets(readFileSync(assetsPath, 'utf8'), assetsPath);
-  } catch (error) {
-    fail(error.code ? `cannot read ${assetsPath}. Give a readable CSV file. ${error.message}` : error.message, false);
-  }
 }
 
 let grid, placement, georeferencing;
@@ -206,6 +201,16 @@ try {
 } catch (error) {
   fail(error.code === 'ENOENT' ? `cannot read ${path}`
     : !geoTiff || needsGeoreferencing ? `${path}: ${error.message}` : error.message, false);
+}
+
+let assets, mapUnit;
+if (screening) {
+  try {
+    mapUnit = screeningMapUnit(georeferencing, path);
+    assets = parseAssets(readFileSync(assetsPath, 'utf8'), assetsPath, mapUnit);
+  } catch (error) {
+    fail(error.code ? `cannot read ${assetsPath}. Give a readable CSV file. ${error.message}` : error.message, false);
+  }
 }
 
 function cellIndexNumber(text) {
@@ -329,17 +334,22 @@ if (screening) {
   let report;
   try {
     report = screeningReport(assets, result, georeferencing, {
-      ...parameters, demPath: path, levels: reportLevels, format: reportFormat,
+      ...parameters, mapUnit, levels: reportLevels, format: reportFormat,
       sourceCoordinates: sourcePoints.map(point => point.xy),
     });
   } catch (error) {
     fail(error.message, false);
   }
-  writeOutput(reportPath, 'report', 'report', () => report);
+  writeOutput(reportPath, 'report', 'report', () => report.text);
   const count = `${assets.length} ${assets.length === 1 ? 'asset' : 'assets'}`;
-  const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
-    : `${reportLevels.length} water levels`;
-  console.log(`${count} screened at ${waterLevels}. Wrote ${reportPath}.`);
+  if (mapUnit === 'm') {
+    const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
+      : `${reportLevels.length} water levels`;
+    console.log(`${count} screened at ${waterLevels}. Wrote ${reportPath}.`);
+  } else {
+    const summary = reportLevels.map((level, index) => `${level} ${elevationUnit}: ${report.connected[index]} connected`);
+    console.log(`${count} screened. At ${summary.join('. At ')}. Wrote ${reportPath}.`);
+  }
 } else if (thresholdTiff !== undefined) {
   writeOutput(thresholdTiff, 'threshold-tif', 'GeoTIFF',
     () => geoTiffThresholds(result, georeferencing, parameters), true);

@@ -155,6 +155,89 @@ test('the CLI screens the same asset at each water level and writes CSV or Markd
   assert.equal(readFileSync(csv, 'utf8'), csvText);
 });
 
+test('the CLI screens original Luling coordinates in US survey feet', (t) => {
+  const directory = scratch(t);
+  const assets = join(directory, 'assets.csv');
+  const output = join(directory, 'screening.csv');
+  writeFileSync(assets, '\uFEFF\r\n Asset ID , Easting (FTUS) , NORTHING_ftUS , Inspection Date , Asset Type\r\n'
+    + '00018,"3,623,953","507,195",12/10/2026,"Culvert, east"\r\n\r\n'
+    + 'DEMO-02,3623773,507375,2026-12-11,\r\n');
+  const { status, stderr, stdout } = run(luling, '--source-xy', '3623773,507375', '--assets', assets,
+    '--levels', '0.9,1,1.2', '--elevation-unit', 'US survey ft', '--vertical-datum', 'NAVD88', '--report', output);
+  assert.equal(status, 0, stderr);
+  assert.equal(stdout, '2 assets screened. At 0.9 US survey ft: 1 connected. At 1 US survey ft: 2 connected. '
+    + `At 1.2 US survey ft: 2 connected. Wrote ${output}.\n`);
+  const [header, ...rows] = readFileSync(output, 'utf8').trimEnd().split('\r\n');
+  assert.equal(header, '\uFEFFAsset ID,Asset type,Survey date,Easting (US survey ft),Northing (US survey ft),'
+    + 'Ground elevation,First connected at,Water level,Status,Elevation unit,Vertical datum,Neighbors,'
+    + 'Source coordinates (US survey ft),Coordinate system,DEM,Horizontal unit');
+  assert.equal(rows.length, 6);
+  const prefix = '00018,"Culvert, east",12/10/2026,3623953,507195,';
+  const suffix = ',US survey ft,NAVD88,4,"3623773,507375",EPSG:3452,luling.tif,US survey ft';
+  const target = rows.slice(0, 3).map(row => {
+    assert.ok(row.startsWith(prefix) && row.endsWith(suffix), row);
+    return row.slice(prefix.length, -suffix.length).split(',');
+  });
+  // An independent four-neighbor flood fill reaches this cell first at about 0.972811 ft.
+  for (const [ground, threshold] of target) {
+    assert.ok(Math.abs(Number(ground) - 0.866747) < 1e-6);
+    assert.ok(Math.abs(Number(threshold) - 0.972811) < 1e-6);
+  }
+  assert.deepEqual(target.map(row => row.slice(2)), [
+    ['0.9', 'Low but isolated'], ['1', 'Connected'], ['1.2', 'Connected'],
+  ]);
+  assert.match(rows[3], /^DEMO-02,,2026-12-11,3623773,507375,/);
+});
+
+test('the US survey foot Markdown keeps run metadata above a narrow results table', (t) => {
+  const directory = scratch(t);
+  const assets = join(directory, 'assets.csv');
+  const output = join(directory, 'screening.md');
+  writeFileSync(assets, 'asset_id,easting_ftUS,northing_ftUS\nDEMO-01,3623953,507195\n');
+  const { status, stderr } = run(luling, '--source-xy', '3623773,507375', '--assets', assets, '--level', '0.9',
+    '--elevation-unit', 'US survey ft', '--vertical-datum', 'NAVD88', '--report', output);
+  assert.equal(status, 0, stderr);
+  const [metadata, table] = readFileSync(output, 'utf8').trimEnd().split('\n\n');
+  assert.deepEqual(metadata.split('\n'), [
+    '- Elevation unit: US survey ft', '- Vertical datum: NAVD88', '- Neighbors: 4',
+    '- Source coordinates (US survey ft): 3623773,507375', '- Coordinate system: EPSG:3452',
+    '- DEM: luling.tif', '- Horizontal unit: US survey ft',
+  ]);
+  assert.match(table, /^\| Asset ID \| Ground elevation \| First connected at \| Water level \| Status \|\n/);
+  assert.match(table, /\| DEMO-01 \| [\d.]+ \| [\d.]+ \| 0\.9 \| Low but isolated \|$/m);
+});
+
+test('a missing or wrong unit in asset headers identifies the relevant field', (t) => {
+  const directory = scratch(t);
+  const assets = join(directory, 'bad-assets.csv');
+  const output = join(directory, 'screening.csv');
+  for (const [dem, source, columns, error] of [
+    [luling, '3623773,507375', 'easting_m,northing_m', /column 2.*easting_ftUS.*US survey ft/],
+    [luling, '3623773,507375', 'easting_ftUS,northing_ft', /column 3.*northing_ftUS.*US survey ft/],
+    [drainage, '608451,5442099', 'easting_ftUS,northing_ftUS', /column 2.*easting_m.*metres/],
+  ]) {
+    writeFileSync(assets, `\uFEFF\nasset_id,${columns}\nDEMO-01,3623953,507195\n`);
+    const { status, stderr, stdout } = run(dem, '--source-xy', source, '--assets', assets, '--level', '1',
+      '--elevation-unit', 'US survey ft', '--vertical-datum', 'NAVD88', '--report', output);
+    assert.equal(status, 2, stdout || stderr);
+    assert.match(stderr, /bad-assets\.csv: line 2, /);
+    assert.match(stderr, error);
+    assert.equal(existsSync(output), false);
+  }
+});
+
+test('a malformed US survey foot coordinate identifies its input row and column', (t) => {
+  const directory = scratch(t);
+  const assets = join(directory, 'bad-assets.csv');
+  const output = join(directory, 'screening.csv');
+  writeFileSync(assets, 'asset_id,easting_ftUS,northing_ftUS\n\nDEMO-01,"3,623,95",507195\n');
+  const { status, stderr } = run(luling, '--source-xy', '3623773,507375', '--assets', assets, '--level', '1',
+    '--elevation-unit', 'US survey ft', '--vertical-datum', 'NAVD88', '--report', output);
+  assert.equal(status, 2, stderr);
+  assert.match(stderr, /bad-assets\.csv: line 3, column 2 \(easting_ftUS\).*US survey ft.*"1,250.5"/);
+  assert.equal(existsSync(output), false);
+});
+
 test('new CLI file modes reject conflicting options and report invalid asset fields before writing', (t) => {
   const directory = scratch(t);
   const assets = join(directory, 'bad-assets.csv');
