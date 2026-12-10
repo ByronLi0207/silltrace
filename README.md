@@ -10,6 +10,15 @@ In the example terrain, the selected cell lies at −0.917 m, far below the wate
 
 ![The same terrain at 6.719 m. The basin is now connected.](docs/workbench-connected.png)
 
+The two example terrains, at their starting water level. `npm run demo` recomputes these numbers.
+
+| Terrain | Neighbors | Water level | Connected cells | Low, isolated cells | Target connects at |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Twin Basin | 4 | 5.800 m | 8,296 | 2,714 | 6.719 m |
+| Twin Basin | 8 | 5.800 m | 8,296 | 2,714 | 6.653 m |
+| Sherman Island | 4 | 1.600 m | 9,534 | 13,763 | 2.254 m |
+| Sherman Island | 8 | 1.600 m | 9,534 | 13,763 | 1.911 m |
+
 The page includes two example terrains and reads your own grid with Import CSV. It exports the connection level of every cell and the selected route as CSV. A single-file copy, [docs/silltrace.html](docs/silltrace.html), works offline.
 
 ## Command line
