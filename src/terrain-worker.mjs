@@ -1,6 +1,5 @@
 import { parseGrid, solve } from './core.mjs';
 import { connectionCsv, routeCsv } from './export.mjs';
-import { scenarioZip } from './scenario-package.mjs';
 
 const encoder = new TextEncoder();
 
@@ -8,7 +7,7 @@ function transferBytes(bytes) {
   return [bytes, [bytes.buffer]];
 }
 
-async function perform(operation, args) {
+function perform(operation, args) {
   switch (operation) {
     case 'parse': {
       const grid = parseGrid(args[0]);
@@ -25,17 +24,15 @@ async function perform(operation, args) {
       return transferBytes(encoder.encode(connectionCsv(...args)));
     case 'export-route':
       return transferBytes(encoder.encode(routeCsv(...args)));
-    case 'export-scenario':
-      return transferBytes(await scenarioZip(...args));
     default:
       throw new TypeError('Unknown terrain operation.');
   }
 }
 
-globalThis.addEventListener('message', async ({ data }) => {
+globalThis.addEventListener('message', ({ data }) => {
   const { id, operation, args } = data;
   try {
-    const [value, transfers] = await perform(operation, args);
+    const [value, transfers] = perform(operation, args);
     globalThis.postMessage({ id, value }, transfers);
   } catch (error) {
     globalThis.postMessage({ id, error: { name: error.name, message: error.message } });

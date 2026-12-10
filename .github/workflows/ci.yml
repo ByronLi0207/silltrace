@@ -3,23 +3,22 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     strategy:
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The audit covers contributor commits and their histories.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -27,12 +26,18 @@ jobs:
           package-manager-cache: false
       - run: npm ci --offline
       - run: npm test
-      - run: python3 -B test/fetch_sherman_island_test.py
-      - run: npm run demo
-      - run: npm run bundle -- --check
-      - run: npm run build
+      - name: Run the installed CLI
+        if: matrix.node == 22
+        run: |
+          package_dir=$(mktemp -d)
+          npm pack --pack-destination "$package_dir" --silent
+          npm install --prefix "$package_dir" --offline --ignore-scripts --no-audit --no-fund "$package_dir"/*.tgz
+          "$package_dir/node_modules/.bin/silltrace" data/sherman-island.csv \
+            --source 5,60 --target 150,60 --level 2 --route > "$package_dir/route.csv"
+          test "$(wc -l < "$package_dir/route.csv")" -gt 1
 
   browser:
+    if: github.event_name != 'workflow_dispatch'
     # Use the x64 runner image, which includes stable Google Chrome.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -55,6 +60,7 @@ jobs:
       - run: npm --prefix tools/browser test
 
   browser-macos-firefox:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 10
     env:
@@ -72,6 +78,7 @@ jobs:
       - run: npm --prefix tools/browser test
 
   terrain-python:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
@@ -90,9 +97,10 @@ jobs:
       - name: Install converter test dependencies
         run: |
           uv venv --python 3.13 .artifacts/terrain-python
-          uv pip install --python .artifacts/terrain-python/bin/python --only-binary :all: Pillow==11.3.0 rasterio==1.4.4 numpy==2.2.6
+          uv pip install --python .artifacts/terrain-python/bin/python --only-binary :all: rasterio==1.4.4 numpy==2.2.6
       - name: Replay the bundled TIFF and test GeoTIFF conversion
         run: |
-          .artifacts/terrain-python/bin/python -B scripts/fetch_sherman_island.py
+          .artifacts/terrain-python/bin/python -B scripts/geotiff_to_csv.py \
+            data/source/sherman-island-3dep.tif .artifacts/sherman-island-replay.csv --decimals 3
           cmp data/sherman-island.csv .artifacts/sherman-island-replay.csv
           .artifacts/terrain-python/bin/python -B test/geotiff_converter_test.py

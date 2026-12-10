@@ -98,7 +98,7 @@ const target = values.target ? cell(values.target, 'target') : null;
 if (Number.isNaN(grid.elevations[source])) {
   fail(`source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
 }
-if (values.route && !values.mask && Number.isNaN(grid.elevations[target])) {
+if (!values.mask && Number.isNaN(grid.elevations[target])) {
   fail(`target cell ${at(target)} has no elevation. Choose a --target cell with an elevation.`, false);
 }
 
@@ -119,19 +119,23 @@ if (values.mask) {
   }
   process.stdout.write(routeCsv(grid, route));
 } else {
-  console.log(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);
-  console.log(`Source ${at(source)}, target ${at(target)}`);
   if (!route) {
     console.log('The target cannot be reached from the source at any water level.');
   } else {
-    console.log(`Target elevation: ${grid.elevations[target]}`);
     console.log(`Connects at water level: ${route.level}`);
     console.log(`Highest cell on the route: ${at(route.bottleneck)}`);
+    console.log('To see the route cells, rerun with --route > route.csv and open route.csv.');
+    console.log(`Target elevation: ${grid.elevations[target]}`);
     console.log(`Route length: ${route.cells.length} cells`);
   }
-  if (level !== undefined) {
+  console.log(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);
+  console.log(`Source ${at(source)}, target ${at(target)}`);
+  if (level === undefined) {
+    const missing = grid.elevations.reduce((count, elevation) => count + Number(Number.isNaN(elevation)), 0);
+    console.log(`Cells with missing elevation: ${missing}`);
+  } else {
     const counts = summarize(result, level);
     console.log(`At water level ${level}: ${counts.connected} cells connected, `
-      + `${counts.isolated} low but isolated, ${counts.above} above the water`);
+      + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
   }
 }

@@ -88,9 +88,6 @@ export function createTerrainWorker(worker = openWorker(), { requestTimeoutMs = 
     routeCsv(grid, route) {
       return request('export-route', [grid, route]);
     },
-    scenarioZip(result, level, metadata, id, inputCsv) {
-      return request('export-scenario', [result, level, metadata, id, inputCsv]);
-    },
     close() { stop(); },
   };
 }

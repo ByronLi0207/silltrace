@@ -143,7 +143,6 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .metadata-tools p { margin: 8px 0; overflow-wrap: anywhere; }
 .metadata-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .metadata-actions .button { font-size: 11px; padding: 5px 8px; }
-#include-original-csv-option { display: flex; align-items: center; gap: 5px; margin-top: 8px; }
 .source-tools summary { cursor: pointer; }
 .source-tools p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .source-page-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }

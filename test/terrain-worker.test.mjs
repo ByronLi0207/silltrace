@@ -3,7 +3,6 @@ import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { parseGrid, solve, trace } from '../src/core.mjs';
 import { connectionCsv, routeCsv } from '../src/export.mjs';
-import { scenarioZip } from '../src/scenario-package.mjs';
 import { createTerrainWorker, TerrainWorkerUnavailableError } from '../src/worker-client.mjs';
 
 function workerEndpoint(moduleUrl = new URL('../src/terrain-worker.mjs', import.meta.url)) {
@@ -56,12 +55,6 @@ test('the terrain worker parses, solves and exports with the same values as dire
   const routeBytes = await client.routeCsv(grid, route);
   assert.ok(routeBytes instanceof Uint8Array);
   assert.equal(new TextDecoder().decode(routeBytes), routeCsv(expected, route));
-
-  const metadata = { width: grid.width, height: grid.height };
-  const inputBytes = new TextEncoder().encode(input);
-  const scenarioBytes = await client.scenarioZip(result, 8, metadata, 'worker-archive', inputBytes);
-  assert.deepEqual(scenarioBytes, await scenarioZip(expectedResult, 8, metadata, 'worker-archive', inputBytes));
-  assert.equal(new TextDecoder().decode(inputBytes), input);
 
   assert.deepEqual(grid.elevations, expected.elevations);
   assert.deepEqual(result.levels, expectedResult.levels);

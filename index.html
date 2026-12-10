@@ -62,7 +62,7 @@
             <span id="isolated-legend"><i class="key isolated"></i>Low, isolated</span>
             <span><i class="key land"></i>Above level</span>
             <span id="missing-legend" hidden><i class="key missing"></i>No data</span>
-            <span><i class="key source"></i>Source</span>
+            <span><i class="key source"></i><span id="source-legend">Source</span></span>
             <span><i class="key target"></i>Target</span>
             <span id="spill-legend"><i class="key spill"></i>Spill point</span>
           </div>
@@ -128,12 +128,13 @@
             </dl>
           </div>
           <div class="inspector-foot">
-            <fieldset class="segments neighbors" aria-label="Neighbor rule">
+            <fieldset class="segments neighbors" aria-label="Neighbor rule" aria-describedby="neighbor-help">
               <label><input type="radio" name="neighbors" value="4" checked><span>4 neighbors</span></label>
               <label><input type="radio" name="neighbors" value="8"><span>8 neighbors</span></label>
             </fieldset>
             <button id="export-button" class="button text" type="button">Export CSV</button>
           </div>
+          <p id="neighbor-help" class="map-help">4 neighbors use edges. 8 can also cross corners, even between two cells with no data.</p>
           <details id="metadata-tools" class="metadata-tools">
             <summary>GIS metadata</summary>
             <p id="metadata-status"></p>
@@ -141,13 +142,8 @@
               <button id="import-metadata-button" class="button secondary" type="button">Attach JSON</button>
               <button id="restore-scenario-button" class="button secondary" type="button" hidden>Restore scenario</button>
               <button id="export-metadata-button" class="button text" type="button">Export JSON</button>
-              <button id="export-scenario-button" class="button text" type="button">Export scenario ZIP</button>
               <input id="metadata-input" type="file" accept=".json,application/json" hidden>
             </div>
-            <label id="include-original-csv-option" hidden>
-              <input id="include-original-csv" type="checkbox">
-              Include original elevation CSV
-            </label>
           </details>
         </aside>
         <section class="panel chart-panel" aria-labelledby="profile-title">
@@ -183,7 +179,7 @@
     <section id="method" class="method" aria-labelledby="method-title">
       <h2 id="method-title">How the map works</h2>
       <div>
-        <p>For each cell, Silltrace finds a route from a source that minimizes the highest elevation crossed. The cell connects as soon as water reaches that elevation. Corners are traversable only in 8-neighbor mode.</p>
+        <p>For each cell, Silltrace finds a route from a source that minimizes the highest elevation crossed. The cell connects as soon as water reaches that elevation.</p>
         <p>This is static surface connectivity. The model omits water volume, flow timing, tides, structures, and uncertainty. Missing cells block traversal. Use these maps for exploration and quick raster checks.</p>
         <details>
           <summary>CSV format and data source</summary>

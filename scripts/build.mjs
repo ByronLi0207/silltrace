@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderStandalone } from './bundle.mjs';
 
 const root = realpathSync(dirname(import.meta.dirname));
 const dist = join(root, 'dist');
@@ -25,14 +26,12 @@ export const publishFiles = new Map([
   ['src/export.mjs', 'src/export.mjs'],
   ['src/presets.mjs', 'src/presets.mjs'],
   ['src/raster-metadata.mjs', 'src/raster-metadata.mjs'],
-  ['src/scenario-package.mjs', 'src/scenario-package.mjs'],
   ['src/terrain-worker.mjs', 'src/terrain-worker.mjs'],
   ['src/worker-client.mjs', 'src/worker-client.mjs'],
   ['data/README.md', 'data/README.md'],
   ['data/sherman-island.csv', 'data/sherman-island.csv'],
   ['data/sherman-island.grid.json', 'data/sherman-island.grid.json'],
   ['data/source/sherman-island-3dep.tif', 'data/source/sherman-island-3dep.tif'],
-  ['silltrace.html', 'docs/silltrace.html'],
   ['.nojekyll', null],
 ]);
 
@@ -63,6 +62,7 @@ function populate(output) {
       copyFileSync(publishSource(source), destination);
     }
   }
+  writeFileSync(join(output, 'silltrace.html'), renderStandalone());
 }
 
 function movePreviousOutput(backup) {

@@ -2,7 +2,6 @@ import { MAX_CSV_BYTES, cellClass, parseGrid, solve, trace } from '../src/core.m
 import { connectionCsv, routeCsv } from '../src/export.mjs';
 import { PRESETS, resolvePreset } from '../src/presets.mjs';
 import { MAX_METADATA_BYTES, buildRasterMetadata, parseRasterMetadata, sha256Hex } from '../src/raster-metadata.mjs';
-import { scenarioZip } from '../src/scenario-package.mjs';
 import { coverageCounts, createMapRenderer, drawCoverage, drawRoute, format, mapCellAt } from './visuals.mjs';
 import { createTerrainWorker, TerrainWorkerUnavailableError } from '../src/worker-client.mjs';
 
@@ -18,6 +17,7 @@ const columnInput = $('cell-column');
 const rowInput = $('cell-row');
 const zoomIn = $('zoom-in');
 const zoomOut = $('zoom-out');
+const sourceControl = $('source-mode');
 const maxZoom = 16;
 const sourcesPerPage = 30;
 const workerCellThreshold = 50_000;
@@ -33,7 +33,7 @@ const state = { neighbors: 4, layer: 'connected', sourceMode: false };
 const savedViews = new Map();
 const presetData = new Map([['basin', resolvePreset('basin')]]);
 const rasterSidecars = new WeakMap();
-const elevationCsvs = new WeakMap();
+const elevationChecksums = new WeakMap();
 let pendingPaint = 0;
 let sourcePage = 0;
 let dataRequest = 0;
@@ -66,10 +66,30 @@ function renderSourcePage() {
   $('source-next').disabled = end === state.sources.length;
 }
 
-function setSources(sources) {
+function renderSourceControl() {
+  const help = $('map-help');
+  if (state.temporarySource) {
+    sourceControl.removeAttribute('aria-pressed');
+    sourceControl.textContent = 'Use selected cell as source';
+    help.textContent = 'Select the inlet on the map or by coordinates. With the map focused, use the arrow keys. Then choose Use selected cell as source.';
+    return;
+  }
+  sourceControl.setAttribute('aria-pressed', String(state.sourceMode));
+  sourceControl.textContent = state.sourceMode ? 'Done editing' : 'Edit sources';
+  help.textContent = state.sourceMode
+    ? 'Select a cell to add or remove a source. With the map focused, move with arrows and press Enter to toggle.'
+    : 'Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.';
+}
+
+function setSources(sources, temporary = false) {
   state.sources = sources;
   state.sourceIndices = new Set(sources);
-  $('active-source-summary').textContent = `Active sources (${format(sources.length)})`;
+  state.temporarySource = temporary;
+  $('source-legend').textContent = temporary ? 'Temporary source' : 'Source';
+  $('active-source-summary').textContent = temporary
+    ? `Temporary source (${coordinates(sources[0])})`
+    : `Active sources (${format(sources.length)})`;
+  renderSourceControl();
   sourcePage = 0;
   renderSourcePage();
 }
@@ -84,18 +104,15 @@ function updateMetadataStatus() {
   if (metadata?.crs) details.push(metadata.crs.code ?? 'CRS WKT');
   if (metadata?.transform) details.push('affine transform');
   if (metadata?.verticalDatum) details.push(metadata.verticalDatum);
-  const binding = metadata?.csvSha256 ? 'CSV checksum verified.' : 'Dimensions only. No CSV checksum supplied.';
+  const binding = metadata?.csvSha256 ? 'Matches the original elevation file.' : 'Matched by grid dimensions only.';
   $('metadata-status').textContent = metadata
     ? [details.length ? details.join(' · ') + '.' : '', binding].filter(Boolean).join(' ')
     : 'No GIS metadata attached.';
   $('restore-scenario-button').hidden = !metadata?.selection;
 }
 
-function rememberElevationCsv(grid, bytes) {
-  elevationCsvs.set(grid, {
-    bytes: new Uint8Array(bytes),
-    checksum: globalThis.crypto?.subtle ? sha256Hex(bytes).catch(() => null) : undefined,
-  });
+function rememberElevationChecksum(grid, bytes) {
+  if (globalThis.crypto?.subtle) elevationChecksums.set(grid, sha256Hex(bytes).catch(() => null));
 }
 
 function bounds() {
@@ -138,8 +155,6 @@ function updateExportControls() {
   $('export-button').disabled = calculating || exporting;
   $('export-route-button').disabled = !state.route || calculating || exporting;
   $('export-metadata-button').disabled = calculating;
-  $('export-scenario-button').disabled = calculating || exporting;
-  $('include-original-csv').disabled = calculating || exporting;
 }
 
 function setCalculating(active, statusText = 'Calculating connectivity…') {
@@ -147,7 +162,7 @@ function setCalculating(active, statusText = 'Calculating connectivity…') {
   const status = $('analysis-status');
   if (active && status.textContent !== statusText) status.textContent = statusText;
   status.hidden = !active;
-  $('source-mode').disabled = active;
+  sourceControl.disabled = active;
   $('restore-scenario-button').disabled = active;
   document.querySelectorAll('input[name="neighbors"]').forEach((choice) => { choice.disabled = active; });
   updateExportControls();
@@ -205,15 +220,15 @@ function setDataset(data, metadata, solution) {
   if (state.dataset) {
     savedViews.set(state.dataset, {
       grid: state.grid, sources: state.sources, target: state.target, level: state.level, zoom: state.zoom,
+      temporarySource: state.temporarySource,
     });
   }
   const previous = savedViews.get(id);
   const view = previous?.grid === grid ? previous : undefined;
   if (!view) savedViews.delete(id);
-  if (state.grid !== grid) $('include-original-csv').checked = false;
-  $('include-original-csv-option').hidden = !elevationCsvs.has(grid);
   state.grid = grid;
-  setSources(solution.result.sources);
+  state.sourceMode = false;
+  setSources(solution.result.sources, view?.temporarySource ?? (id === 'custom'));
   state.target = view?.target ?? target;
   state.level = view?.level ?? level;
   state.zoom = view?.zoom ?? 1;
@@ -221,11 +236,7 @@ function setDataset(data, metadata, solution) {
   state.dataset = id;
   state.elevationOrder = elevationOrder ?? grid.elevations.filter(Number.isFinite).sort();
   state.levelBounds = bounds();
-  state.sourceMode = false;
   setLayer('connected');
-  $('source-mode').setAttribute('aria-pressed', 'false');
-  $('source-mode').textContent = 'Edit sources';
-  $('map-help').textContent = 'Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.';
   document.querySelector('input[name="layer"][value="connected"]').checked = true;
   $('dataset-caption').textContent = caption;
   $('grid-size').textContent = `${format(grid.width)} × ${format(grid.height)} cells`;
@@ -323,7 +334,9 @@ function renderInspector() {
   $('cell-state').dataset.kind = kind;
   const noRouteNote = $('no-route-note');
   noRouteNote.hidden = !Number.isFinite(z) || Boolean(route);
-  const sourceStatus = state.sourceIndices.has(target) ? 'This cell is an active source.' : 'No source is assigned to this cell.';
+  const sourceStatus = state.sourceIndices.has(target)
+    ? (state.temporarySource ? 'This cell is the temporary source.' : 'This cell is an active source.')
+    : 'No source is assigned to this cell.';
   const routeStatus = route ? ` First connected at ${route.level} ${units}.`
     : noRouteNote.hidden ? '' : ` ${noRouteNote.textContent}`;
   const announcement = `Cell ${coordinates(target)}. ${sourceStatus} ${description}.` +
@@ -407,9 +420,17 @@ function applyTool(index) {
     setTarget(index);
     return;
   }
+  editSourceAt(index);
+}
+
+function editSourceAt(index) {
   if (calculating) return;
   if (Number.isNaN(state.grid.elevations[index])) {
     message('A source needs a cell with an elevation.', true);
+    return;
+  }
+  if (state.temporarySource) {
+    updateScenario({ sources: [index] }, `Source set at (${coordinates(index)}).`);
     return;
   }
   const removing = state.sourceIndices.has(index);
@@ -453,13 +474,13 @@ $('cell-navigation-form').addEventListener('submit', (event) => {
 zoomIn.addEventListener('click', () => changeZoom(2));
 zoomOut.addEventListener('click', () => changeZoom(0.5));
 
-$('source-mode').addEventListener('click', (event) => {
+sourceControl.addEventListener('click', () => {
+  if (state.temporarySource) {
+    editSourceAt(state.target);
+    return;
+  }
   state.sourceMode = !state.sourceMode;
-  event.currentTarget.setAttribute('aria-pressed', String(state.sourceMode));
-  event.currentTarget.textContent = state.sourceMode ? 'Done editing' : 'Edit sources';
-  $('map-help').textContent = state.sourceMode
-    ? 'Select a cell to add or remove a source. With the map focused, move with arrows and press Enter to toggle.'
-    : 'Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.';
+  renderSourceControl();
   message();
 });
 
@@ -508,10 +529,10 @@ async function loadShermanIsland() {
   ]);
   const decoder = new TextDecoder();
   const data = resolvePreset('sherman', decoder.decode(bytes));
-  rememberElevationCsv(data.grid, bytes);
+  rememberElevationChecksum(data.grid, bytes);
   if (metadataBytes) {
     try {
-      const metadata = parseRasterMetadata(decoder.decode(metadataBytes), data.grid, await elevationCsvs.get(data.grid)?.checksum);
+      const metadata = parseRasterMetadata(decoder.decode(metadataBytes), data.grid, await elevationChecksums.get(data.grid));
       rasterSidecars.set(data.grid, metadata);
     } catch {
       // The terrain stays usable if the optional reference cannot be verified.
@@ -568,7 +589,7 @@ fileInput.addEventListener('change', async () => {
       : parseHere();
     if (!isCurrent()) return;
     const { grid, elevationOrder } = parsed;
-    rememberElevationCsv(grid, bytes);
+    rememberElevationChecksum(grid, bytes);
     const source = grid.elevations.indexOf(grid.min);
     const center = Math.floor(grid.height / 2) * grid.width + Math.floor(grid.width / 2);
     const target = Number.isFinite(grid.elevations[center]) ? center : source;
@@ -576,7 +597,7 @@ fileInput.addEventListener('change', async () => {
     const data = { grid, source, target, level, elevationOrder };
     const metadata = { id: 'custom', units: 'units', caption: 'Local raster' };
     if (await showDataset(data, metadata, request) && isCurrent()) {
-      message(`Loaded ${file.name} locally. Edit sources to move the initial source.`);
+      message(`Loaded ${file.name} locally. The temporary source is at (${coordinates(source)}).`);
     }
   } catch (error) {
     if (isCurrent()) {
@@ -633,7 +654,7 @@ metadataInput.addEventListener('change', async () => {
   const isCurrent = () => request === metadataRequest && terrainRequest === dataRequest && state.grid === grid;
   try {
     if (file.size > MAX_METADATA_BYTES) throw new Error('The GIS metadata exceeds the 4 MiB limit.');
-    const [text, digest] = await Promise.all([file.text(), elevationCsvs.get(grid)?.checksum]);
+    const [text, digest] = await Promise.all([file.text(), elevationChecksums.get(grid)]);
     if (!isCurrent()) return;
     const metadata = parseRasterMetadata(text, grid, digest);
     rasterSidecars.set(grid, metadata);
@@ -661,7 +682,7 @@ async function metadataFor({ grid, neighbors, level, sources, target, units }) {
   const pair = (index) => [index % grid.width, Math.floor(index / grid.width)];
   const selection = { target: pair(target), sources: sources.map(pair), waterLevel: level, neighbors };
   const elevationUnit = metadata?.elevationUnit ?? (units === 'units' ? null : units);
-  return buildRasterMetadata(grid, metadata, await elevationCsvs.get(grid)?.checksum, elevationUnit, selection);
+  return buildRasterMetadata(grid, metadata, await elevationChecksums.get(grid), elevationUnit, selection);
 }
 
 $('export-metadata-button').addEventListener('click', async () => {
@@ -674,31 +695,6 @@ $('export-metadata-button').addEventListener('click', async () => {
     downloadFile(json, 'application/json;charset=utf-8', `silltrace-${dataset}.grid.json`);
   } catch (error) {
     message(error.message, true);
-  }
-});
-
-$('export-scenario-button').addEventListener('click', async () => {
-  if (calculating || exporting) return;
-  const snapshot = { ...state };
-  const inputCsv = $('include-original-csv').checked ? elevationCsvs.get(snapshot.grid)?.bytes : undefined;
-  exporting = true;
-  updateExportControls();
-  try {
-    const random = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const id = Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('');
-    const metadata = await metadataFor(snapshot);
-    const { grid, result, level } = snapshot;
-    const worker = workerFor(grid.elevations.length, workerCellThreshold);
-    const encode = () => scenarioZip(result, level, metadata, id, inputCsv);
-    const bytes = worker
-      ? await withWorker(worker, (api) => api.scenarioZip(result, level, metadata, id, inputCsv), encode)
-      : await encode();
-    downloadFile(bytes, 'application/zip', `silltrace-${id}.zip`);
-  } catch (error) {
-    message(error.message, true);
-  } finally {
-    exporting = false;
-    updateExportControls();
   }
 });
 

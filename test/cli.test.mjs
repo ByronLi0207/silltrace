@@ -14,7 +14,7 @@ const run = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding:
 test('reports the connection level and counts for the bundled terrain', () => {
   const { status, stdout } = run(grid, '--source', '5,60', '--target', '150,60', '--level', '2');
   assert.equal(status, 0);
-  assert.match(stdout, /^Connects at water level: 2\.254$/m);
+  assert.equal(stdout.split('\n')[0], 'Connects at water level: 2.254');
   assert.match(stdout, /Highest cell on the route: \(69, 98\)/);
   assert.match(stdout, /At water level 2: 9562 cells connected/);
 });
@@ -59,6 +59,31 @@ test('missing cells used for route endpoints explain which cell to replace', (t)
 const drainage = fileURLToPath(new URL('../examples/drainage-basin.tif', import.meta.url));
 const shermanTiff = fileURLToPath(new URL('../data/source/sherman-island-3dep.tif', import.meta.url));
 const pointTiff = fileURLToPath(new URL('./fixtures/point-float32-deflate.tif', import.meta.url));
+
+test('summary and route reject the same missing GeoTIFF target', () => {
+  const args = [drainage, '--source', '0,0', '--target', '5,3', '--level', '1203'];
+  const summary = run(...args);
+  const route = run(...args, '--route');
+  for (const { status, stdout, stderr } of [summary, route]) {
+    assert.equal(status, 2);
+    assert.equal(stdout, '');
+    assert.match(stderr, /target cell \(5, 3\) has no elevation.*choose.*--target/i);
+  }
+  assert.equal(summary.stderr, route.stderr);
+});
+
+test('the GeoTIFF summary counts all cells, including NoData', () => {
+  const args = [drainage, '--source', '0,0', '--target', '5,0'];
+  const summary = run(...args, '--level', '1203');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout,
+    /^At water level 1203: 6 cells connected, 10 low but isolated, 13 above the water, 1 missing elevation$/m);
+
+  const withoutLevel = run(...args);
+  assert.equal(withoutLevel.status, 0, withoutLevel.stderr);
+  assert.match(withoutLevel.stdout, /^Cells with missing elevation: 1$/m);
+});
+
 const drainageElevations = [
   [1200, 1201, 1206, 1203, 1202, 1203],
   [1201, 1202, 1205, 1204, 1203, 1202],

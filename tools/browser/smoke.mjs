@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -55,24 +55,6 @@ async function importCsv(page, name, csv) {
     name, mimeType: 'text/csv', buffer: Buffer.from(csv),
   });
   await expectText(page, '#notice', 'Loaded ' + name + ' locally');
-}
-
-function storedZipMembers(bytes) {
-  const members = new Map();
-  let offset = 0;
-  while (bytes.readUInt32LE(offset) === 0x04034b50) {
-    assert.equal(bytes.readUInt16LE(offset + 8), 0, 'the ZIP member is stored without compression');
-    const size = bytes.readUInt32LE(offset + 18);
-    const nameLength = bytes.readUInt16LE(offset + 26);
-    const extraLength = bytes.readUInt16LE(offset + 28);
-    const nameStart = offset + 30;
-    const dataStart = nameStart + nameLength + extraLength;
-    const name = bytes.toString('utf8', nameStart, nameStart + nameLength);
-    offset = dataStart + size;
-    members.set(name, bytes.subarray(dataStart, offset));
-  }
-  assert.equal(bytes.readUInt32LE(offset), 0x02014b50, 'the central directory follows the members');
-  return members;
 }
 
 async function capture(page, filename) {
@@ -230,6 +212,11 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
   }
 
   try {
+    const standalone = await fetch(new URL('silltrace.html', url));
+    assert.equal(standalone.status, 200);
+    const standalonePath = join(scratch, 'silltrace.html');
+    await writeFile(standalonePath, new Uint8Array(await standalone.arrayBuffer()));
+
     await scenario('the spill action connects Twin Basin at equality', async (page) => {
       await expectText(page, '#cell-state', 'Low, but still isolated');
       await expectText(page, '#count-isolated', '2,714');
@@ -265,8 +252,9 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await expectText(page, '#threshold-value', '2.254 m');
     });
 
-    await scenario('a local CSV can be inspected, edited, revisited, and exported', async (page) => {
+    await scenario('an imported raster can replace its temporary source and export the new result', async (page) => {
       await importCsv(page, 'three-by-three.csv', '0,9,1\n2,NA,2\n3,4,3\n');
+      await expectText(page, '#active-source-summary', 'Temporary source (0, 0)');
       const terrain = page.locator('#terrain-map');
       await terrain.press('ArrowRight');
       await terrain.press('ArrowRight');
@@ -276,14 +264,20 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       const level = page.locator('#level-number');
       await level.fill('2.5');
       await level.press('Tab');
-      await page.locator('#source-mode').click();
-      await terrain.press('Enter');
-      await expectText(page, '#notice', '2 active sources');
+      await page.getByRole('button', { name: 'Use selected cell as source' }).click();
+      await expectText(page, '#active-source-summary', 'Active sources (1)');
       await expectText(page, '#threshold-value', '1 units');
       await expectText(page, '#selection-status', 'This cell is an active source.');
       await page.locator('#active-source-summary').click();
-      await expectText(page, '#active-source-coordinates', '(0, 0), (2, 0)');
-      assert.equal(await page.locator('#active-source-coordinates').isVisible(), true);
+      assert.equal(await page.locator('#active-source-coordinates').textContent(), 'Active source coordinates (column, row). (2, 0).');
+
+      await page.getByRole('button', { name: 'Edit sources' }).click();
+      await terrain.press('ArrowLeft');
+      await terrain.press('Enter');
+      await expectText(page, '#active-source-summary', 'Active sources (2)');
+      await terrain.press('Enter');
+      await expectText(page, '#active-source-summary', 'Active sources (1)');
+      await terrain.press('ArrowRight');
 
       const presets = page.locator('#terrain-select');
       await presets.selectOption('basin');
@@ -300,7 +294,7 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       const [header, ...rows] = (await readFile(await download.path(), 'utf8')).trimEnd().split('\n');
       assert.equal(header, 'column,row,elevation,connection_level,status,source,parent_column,parent_row,water_level,neighbors');
       assert.equal(rows.length, 9);
-      assert.equal(rows[0], '0,0,0,0,connected,1,,,2.5,4');
+      assert.deepEqual(rows[0].split(',').slice(0, 6), ['0', '0', '0', '4', 'isolated', '0']);
       assert.equal(rows[2], '2,0,1,1,connected,1,,,2.5,4');
       assert.equal(rows[4], '1,1,,,missing,0,,,2.5,4');
     });
@@ -356,70 +350,42 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await attach(metadata);
       await expectText(page, '#notice', 'GIS metadata attached');
       await expectText(page, '#metadata-status', 'EPSG:32610');
-      await expectText(page, '#metadata-status', 'CSV checksum verified');
+      await expectText(page, '#metadata-status', 'Matches the original elevation file');
       await expectText(page, '#cell-coordinates', '(1, 1)');
       assert.equal(await page.locator('#level-number').inputValue(), initialLevel);
       assert.equal(await page.getByRole('radio', { name: '4 neighbors', exact: true }).isChecked(), true);
       await page.locator('#restore-scenario-button').click();
+      await expectText(page, '#active-source-summary', 'Active sources (1)');
       await expectText(page, '#cell-coordinates', '(2, 0)');
       assert.equal(await page.locator('#level-number').inputValue(), '3');
       assert.equal(await page.getByRole('radio', { name: '8 neighbors', exact: true }).isChecked(), true);
-      assert.deepEqual(await exportMetadata(), metadata);
-
-      const includeOriginal = page.getByRole('checkbox', { name: 'Include original elevation CSV' });
-      assert.equal(await includeOriginal.isChecked(), false);
-      const defaultExport = page.waitForEvent('download');
-      await page.locator('#export-scenario-button').click();
-      const defaultZip = storedZipMembers(await readFile(await (await defaultExport).path()));
-      assert.equal(defaultZip.size, 2);
-      await includeOriginal.check();
+      const exportedMetadata = await exportMetadata();
+      assert.deepEqual(exportedMetadata, metadata);
 
       const exporting = page.waitForEvent('download');
-      await page.evaluate(() => {
-        document.querySelector('#export-scenario-button').click();
-        const level = document.querySelector('#level-number');
-        level.value = '4';
-        level.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      const archive = await exporting;
-      const stem = archive.suggestedFilename().match(/^(silltrace-([a-f0-9]{24}))\.zip$/);
-      assert.ok(stem, 'the download filename includes a scenario ID');
-      const [, filename, scenarioId] = stem;
-      const members = storedZipMembers(await readFile(await archive.path()));
-      const resultsFile = filename + '.csv';
-      const inputFile = filename + '.elevation.csv';
-      const metadataFile = filename + '.grid.json';
-      assert.deepEqual([...members.keys()].sort(), [resultsFile, inputFile, metadataFile]);
-      const results = members.get(resultsFile);
-      assert.deepEqual(members.get(inputFile), csv);
-      const archivedMetadata = JSON.parse(members.get(metadataFile).toString('utf8'));
-      assert.deepEqual(archivedMetadata, {
-        ...metadata, scenarioId, resultsFile, inputFile,
-        resultsSha256: createHash('sha256').update(results).digest('hex'),
-      });
-      const [header, ...rows] = results.toString('utf8').trimEnd().split('\n');
-      assert.match(header, /^column,row,elevation,connection_level,status,/);
+      await page.locator('#export-button').click();
+      const results = await exporting;
+      assert.equal(results.suggestedFilename(), 'silltrace-custom.csv');
+      const [, ...rows] = (await readFile(await results.path(), 'utf8')).trimEnd().split('\n');
       assert.equal(rows.length, 6);
       assert.ok(rows.every((row) => row.endsWith(',3,8')));
-      assert.equal(await page.locator('#level-number').inputValue(), '4');
 
       await page.reload();
       await expectText(page, '#threshold-value', '6.719 m');
-      await importCsv(page, inputFile, members.get(inputFile));
+      await importCsv(page, 'georeferenced.csv', csv);
       await page.locator('#metadata-tools summary').click();
-      assert.equal(await includeOriginal.isChecked(), false);
-      await attach(archivedMetadata);
+      await attach(exportedMetadata);
       await expectText(page, '#notice', 'GIS metadata attached');
-      await expectText(page, '#metadata-status', 'CSV checksum verified');
+      await expectText(page, '#metadata-status', 'Matches the original elevation file');
       await page.locator('#restore-scenario-button').click();
       assert.equal(await page.locator('#level-number').inputValue(), '3');
       await expectText(page, '#cell-coordinates', '(2, 0)');
       assert.equal(await page.getByRole('radio', { name: '8 neighbors', exact: true }).isChecked(), true);
       await attach({ ...metadata, csvSha256: 'a'.repeat(64) });
       await expectText(page, '#notice', 'checksum does not match');
-      await expectText(page, '#metadata-status', 'CSV checksum verified');
+      await expectText(page, '#metadata-status', 'Matches the original elevation file');
       await attach({ ...metadata, csvSha256: null });
-      await expectText(page, '#metadata-status', 'Dimensions only');
+      await expectText(page, '#metadata-status', 'Matched by grid dimensions only');
       assert.deepEqual(await exportMetadata(), { ...metadata, csvSha256: null });
     });
 
@@ -437,7 +403,7 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await expectText(page, '#metadata-status', 'No GIS metadata attached');
       await attach(null);
       await expectText(page, '#notice', 'GIS metadata attached');
-      await expectText(page, '#metadata-status', 'Dimensions only');
+      await expectText(page, '#metadata-status', 'Matched by grid dimensions only');
     }, url, { disableCryptoDigest: true });
 
     await scenario('the inspector preserves adjacent large input elevations', async (page) => {
@@ -564,18 +530,13 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await page.locator('#terrain-select').selectOption('sherman');
       await expectText(page, '#threshold-value', '2.254 m');
       await expectText(page, '#metadata-status', 'EPSG:3857');
-      await page.locator('#metadata-tools summary').click();
-      await page.getByRole('checkbox', { name: 'Include original elevation CSV' }).check();
       const exporting = page.waitForEvent('download');
-      await page.locator('#export-scenario-button').click();
-      const archive = await exporting;
-      assert.match(archive.suggestedFilename(), /^silltrace-[a-f0-9]{24}\.zip$/);
-      const members = storedZipMembers(await readFile(await archive.path()));
-      const stem = archive.suggestedFilename().slice(0, -4);
-      assert.equal(members.size, 3);
-      const metadata = JSON.parse(members.get(stem + '.grid.json').toString('utf8'));
-      assert.deepEqual(members.get(metadata.inputFile), await readFile(join(root, 'data/sherman-island.csv')));
-    }, pathToFileURL(join(root, 'docs', 'silltrace.html')).href);
+      await page.locator('#export-button').click();
+      const results = await exporting;
+      assert.equal(results.suggestedFilename(), 'silltrace-sherman.csv');
+      const [, ...rows] = (await readFile(await results.path(), 'utf8')).trimEnd().split('\n');
+      assert.equal(rows.length, 24_000);
+    }, pathToFileURL(standalonePath).href);
 
     const denseGrid = Array.from({ length: 500 }, (_, row) => (
       Array.from({ length: 500 }, (_, column) => (257 * column + 337 * row) % 991).join(',')
@@ -603,7 +564,7 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await page.waitForFunction(() => {
         return document.querySelector('#notice').textContent.includes('Loaded silent-worker.csv locally');
       }, undefined, { timeout: 22_000 });
-      await expectText(page, '#grid-size', '500 × 500 cells');
+      assert.equal(await page.locator('#grid-size').textContent(), '500 × 500 cells');
       assert.equal(await status.isVisible(), false);
       assert.equal(await page.locator('#export-button').isEnabled(), true);
     });
@@ -741,18 +702,6 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       workerCsvHash = hash;
 
       await page.locator('#metadata-tools summary').click();
-      const exporting = page.waitForEvent('download');
-      await page.locator('#export-scenario-button').click();
-      const archive = await exporting;
-      const stem = archive.suggestedFilename().slice(0, -4);
-      const members = storedZipMembers(await readFile(await archive.path()));
-      const metadata = JSON.parse(members.get(stem + '.grid.json').toString('utf8'));
-      assert.equal(metadata.resultsSha256, hash);
-      assert.equal(metadata.width, 500);
-      assert.equal(metadata.height, 500);
-      assert.equal(metadata.selection.neighbors, 8);
-      assert.equal(createHash('sha256').update(members.get(metadata.resultsFile)).digest('hex'), hash);
-
       await measure('restore and browse 125,000 sources', async () => {
         const sources = Array.from({ length: 125_000 }, (_, index) => [
           (index * 2) % 500, Math.floor(index * 2 / 500),

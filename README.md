@@ -1,25 +1,14 @@
 # silltrace
 
-Given an elevation grid and a source cell, silltrace finds the lowest water level that connects each cell to the source, and the route between them. The sill is a highest cell on that route. A low area can stay dry until water reaches the sill's elevation.
+Silltrace helps GIS analysts check when water can reach a low area on an elevation grid. Pick where water enters and where you want it to reach. Silltrace shows the first water level that connects them and the highest cell on the route.
 
 Open it in a browser: https://byronli0207.github.io/silltrace/
 
 ![The page with the example terrain at a water level of 5.8 m. A low basin on the right is hatched in orange because no route reaches it yet.](docs/workbench.png)
 
-In the example terrain, the selected cell lies at −0.917 m, far below the water level of 5.8 m, yet it stays dry. The lowest route to it crosses a ridge at 6.719 m. Raising the water to that level connects the whole basin:
+In the example terrain, the selected cell lies at −0.917 m. It stays dry at 5.8 m because the route crosses a ridge at 6.719 m. Choose **Set water to spill level** to see the basin connect.
 
-![The same terrain at 6.719 m. The basin is now connected.](docs/workbench-connected.png)
-
-The two example terrains, at their starting water level. `npm run demo` recomputes these numbers.
-
-| Terrain | Neighbors | Water level | Connected cells | Low, isolated cells | Target connects at |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Twin Basin | 4 | 5.800 m | 8,296 | 2,714 | 6.719 m |
-| Twin Basin | 8 | 5.800 m | 8,296 | 2,714 | 6.653 m |
-| Sherman Island | 4 | 1.600 m | 9,534 | 13,763 | 2.254 m |
-| Sherman Island | 8 | 1.600 m | 9,534 | 13,763 | 1.911 m |
-
-The page includes two example terrains and reads your own grid with Import CSV. By default, an imported grid uses its lowest cell as the source. To move the source, use Edit sources to add your inlet and then remove the initial source. The page exports cell connection levels and the selected route as CSV.
+Choose **Import CSV** to open your own grid. The lowest cell is marked as a temporary source. Select the actual inlet and choose **Use selected cell as source** to replace it. **Edit sources** then lets you adjust the source cells. Export the cell connection levels or the selected route as CSV.
 
 For offline use, save the [single-file workbench](https://byronli0207.github.io/silltrace/silltrace.html) with Save Link As and open the HTML file from disk.
 
@@ -30,36 +19,45 @@ Needs Node.js 22 or newer. With your own grid, pass its path to `npx github:Byro
 ```sh
 git clone https://github.com/ByronLi0207/silltrace.git
 cd silltrace
-npx github:ByronLi0207/silltrace data/sherman-island.csv --source 5,60 --target 150,60 --level 2
+node bin/silltrace.mjs data/sherman-island.csv --source 5,60 --target 150,60 --level 2
 ```
 
 The Sherman Island CSV prints:
 
 ```text
-Grid: 200 x 120 cells, 4 neighbors
-Source (5, 60), target (150, 60)
-Target elevation: -3.565
 Connects at water level: 2.254
 Highest cell on the route: (69, 98)
+To see the route cells, rerun with --route > route.csv and open route.csv.
+Target elevation: -3.565
 Route length: 222 cells
-At water level 2: 9562 cells connected, 13853 low but isolated, 585 above the water
+Grid: 200 x 120 cells, 4 neighbors
+Source (5, 60), target (150, 60)
+At water level 2: 9562 cells connected, 13853 low but isolated, 585 above the water, 0 missing elevation
 ```
-
-For repeat runs from the checkout, `node bin/silltrace.mjs data/sherman-island.csv --source 5,60 --target 150,60 --level 2` gives the same result without another GitHub lookup.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `--source`, `--target` | cells as `COL,ROW`, counted from zero at the top left | required |
-| `--neighbors` | `4`, or `8` to let water cross diagonally | 4 |
-| `--level` | also count valid cells by connection status at this level | |
+| `--neighbors` | `4` crosses shared edges, `8` also crosses shared corners, even between two missing cells | 4 |
+| `--level` | count cells by connection status at this level, with missing elevations counted separately | |
 | `--route` | print the route as CSV instead of the summary | |
+
+A target with no elevation exits with status `2` for both the summary and `--route`.
+
+To save the cells along the route, run:
+
+```sh
+node bin/silltrace.mjs data/sherman-island.csv --source 5,60 --target 150,60 --route > route.csv
+```
+
+Open `route.csv` for zero-based column and row indices. To place them in GIS, use the original raster transform to find the cell centers. See [the worked example](data/README.md#place-sherman-island-results-on-a-map).
 
 ## GeoTIFF connectivity mask
 
 The command line also reads a GeoTIFF. From the repository root, try [examples/drainage-basin.tif](examples/drainage-basin.tif):
 
 ```sh
-npx github:ByronLi0207/silltrace examples/drainage-basin.tif --source 0,0 --level 1203 --mask
+node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --mask
 ```
 
 ```text
@@ -76,10 +74,10 @@ NODATA_VALUE -9999
 0 0 0 0 0 0
 ```
 
-Redirect the output to a `.asc` file and assign the source CRS in your GIS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData.
-Use a north-up, square-cell, single-band classic GeoTIFF up to 16 MiB with Float32 or signed Int16 samples, uncompressed or Deflate. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
+Append `> connected.asc` to save the mask. Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData.
+Use a single-band classic GeoTIFF up to 16 MiB and 250,000 cells, with at most 1,000 cells per side. It accepts Float32 and signed Int16 samples, uncompressed or Deflate. For `--mask`, use a north-up raster with square cells. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
 
-Use a self-contained GeoTIFF with embedded georeferencing for `--mask`. Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting.
+Use a self-contained GeoTIFF with embedded georeferencing for `--mask`. Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
 
 ## Input format
 
@@ -110,17 +108,17 @@ console.log(route.level, route.cells.length);   // 2.254 222
 
 ## What it does not model
 
-This is static connectivity of a surface. There is no water volume, flow, timing, tide, culvert or levee failure. It is meant for exploring a raster and for quick checks, for example to see whether a low area is cut off or only looks cut off because of the neighbor rule.
+This is static connectivity of a surface. It omits water volume, flow, timing, tides, culverts and levee failure. Match the water level and DEM elevation units and vertical reference. A crop can cut off a route that would go around its edge.
 
 ## Tests
 
 ```sh
-npm test
+npm test && npm run build
 npm --prefix tools/browser ci && npm --prefix tools/browser test
 ```
 
-The second line runs the page through Playwright using an installed copy of Chrome.
+The build writes the site to `dist/`. Open `dist/silltrace.html` directly for offline use. The second line exercises the site and the offline page in an installed copy of Chrome.
 
-Sherman Island is a crop of USGS 3DEP elevation data. See [data/README.md](data/README.md). MIT license.
+The Sherman Island sample uses public-domain USGS 3DEP elevation data. See [data/README.md](data/README.md) for its source and use terms. The software is MIT licensed.
 
 Developed with AI coding assistants under the author's direction.
