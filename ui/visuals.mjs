@@ -1,9 +1,9 @@
 const PLOT_COLORS = {
-  grid: '#34474f',
-  label: '#a4b7bd',
-  teal: '#6ce1cc',
-  amber: '#f3be79',
-  light: '#edf5eb',
+  grid: '#d9d9d9',
+  label: '#555555',
+  teal: '#1f8f9e',
+  amber: '#c9781e',
+  light: '#222222',
 };
 
 const number = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 8 });
@@ -489,7 +489,7 @@ export function drawRoute(canvas, state) {
   plotSeries(context, [[0, level], [limits.x1, level]], x, y, PLOT_COLORS.teal, 1.4);
   context.setLineDash([]);
   plotSeries(context, profile.samples, x, y, PLOT_COLORS.light, 1.65);
-  circle(context, x(profile.spillStep), y(route.level), 4, PLOT_COLORS.amber, '#16242a');
+  circle(context, x(profile.spillStep), y(route.level), 4, PLOT_COLORS.amber, '#ffffff');
   return { minimum: profile.min, spillStep: profile.spillStep };
 }
 
@@ -549,7 +549,7 @@ export function drawCoverage(canvas, state, includeSummary = false) {
   context.beginPath();
   context.moveTo(x(level), top);
   context.lineTo(x(level), bottom);
-  context.strokeStyle = '#e9f9edb0';
+  context.strokeStyle = '#555555';
   context.lineWidth = 1;
   context.stroke();
   const [low, connected] = fractions(level);

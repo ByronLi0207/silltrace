@@ -178,7 +178,7 @@ test('level-only redraw reuses long route geometry and keeps exact profile spill
   ));
   assert.equal(routeStrokes().length, 1);
   assert.ok(routeStrokes()[0].points.length < route.cells.length / 8);
-  const profilePoints = profile.context.strokes.find(({ color }) => color === '#edf5eb').points;
+  const profilePoints = profile.context.strokes.find(({ color }) => color === '#222222').points;
   const peak = profile.context.circles.at(-1);
   const valleyAxis = profile.context.text.find(({ value }) => Number(value) === -2);
   assert.ok(profilePoints.length <= 4 * profile.width + 1);

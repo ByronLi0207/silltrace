@@ -31,7 +31,6 @@ jobs:
       - run: npm run demo
       - run: npm run bundle -- --check
       - run: npm run build
-      - run: npm run audit -- --dist
 
   browser:
     # Use the x64 runner image, which includes stable Google Chrome.

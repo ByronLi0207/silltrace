@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0c151a">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="Explore when water can reach a cell, trace the route, and find the elevation that controls the connection.">
   <title>Silltrace — Terrain connectivity</title>
   <link rel="icon" href="data:,">
@@ -13,10 +13,10 @@
 <body>
   <header class="site-header">
     <div class="frame header-inner">
-      <a class="wordmark" href="./" aria-label="Silltrace home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Silltrace</a>
+      <a class="wordmark" href="./" aria-label="Silltrace home">Silltrace</a>
       <nav aria-label="Tools">
         <a class="nav-link" href="#method">Method</a>
-        <button id="import-button" class="button secondary" type="button">Import CSV <span aria-hidden="true">↑</span></button>
+        <button id="import-button" class="button secondary" type="button">Import CSV</button>
         <input id="file-input" type="file" accept=".csv,.txt,text/csv,text/plain" hidden>
       </nav>
     </div>
@@ -25,8 +25,8 @@
   <main class="frame">
     <section class="intro" aria-labelledby="title">
       <div class="intro-copy">
-        <h1 id="title">Follow the water<span>.</span></h1>
-        <p>Find where water can reach, what blocks it, and the water level that opens a path.</p>
+        <h1 id="title">Terrain connectivity by water level</h1>
+        <p>For each cell of an elevation grid, find the lowest water level at which it connects to a source, and the route that connects it.</p>
       </div>
       <div class="intro-meta" aria-label="Raster dimensions and source">
         <strong id="dataset-caption">Synthetic terrain</strong>
@@ -112,7 +112,7 @@
             <div class="small-label" id="threshold-label">First connected at</div>
             <div id="threshold-value" class="threshold-value"></div>
           </div>
-          <button id="jump-button" class="button primary" type="button">Set water to spill level <span aria-hidden="true">↗</span></button>
+          <button id="jump-button" class="button primary" type="button">Set water to spill level</button>
           <p id="no-route-note" class="chart-note" hidden>No route from any active source reaches this cell.</p>
           <dl class="cell-details">
             <div><dt>Cell elevation</dt><dd id="cell-elevation"></dd></div>
@@ -132,7 +132,7 @@
               <label><input type="radio" name="neighbors" value="4" checked><span>4 neighbors</span></label>
               <label><input type="radio" name="neighbors" value="8"><span>8 neighbors</span></label>
             </fieldset>
-            <button id="export-button" class="button text" type="button">Export CSV <span aria-hidden="true">↓</span></button>
+            <button id="export-button" class="button text" type="button">Export CSV</button>
           </div>
           <details id="metadata-tools" class="metadata-tools">
             <summary>GIS metadata</summary>
@@ -140,8 +140,8 @@
             <div class="metadata-actions">
               <button id="import-metadata-button" class="button secondary" type="button">Attach JSON</button>
               <button id="restore-scenario-button" class="button secondary" type="button" hidden>Restore scenario</button>
-              <button id="export-metadata-button" class="button text" type="button">Export JSON <span aria-hidden="true">↓</span></button>
-              <button id="export-scenario-button" class="button text" type="button">Export scenario ZIP <span aria-hidden="true">↓</span></button>
+              <button id="export-metadata-button" class="button text" type="button">Export JSON</button>
+              <button id="export-scenario-button" class="button text" type="button">Export scenario ZIP</button>
               <input id="metadata-input" type="file" accept=".json,application/json" hidden>
             </div>
             <label id="include-original-csv-option" hidden>
@@ -159,7 +159,7 @@
               <summary>Route summary</summary>
               <p id="route-summary"></p>
             </details>
-            <button id="export-route-button" class="button text" type="button">Export route CSV <span aria-hidden="true">↓</span></button>
+            <button id="export-route-button" class="button text" type="button">Export route CSV</button>
           </div>
         </section>
       </div>

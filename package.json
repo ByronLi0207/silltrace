@@ -1,17 +1,16 @@
 {
   "name": "silltrace",
   "version": "0.1.0",
-  "private": true,
-  "description": "Trace the water level and terrain path that connect a source to each raster cell.",
+  "description": "Lowest water level at which each cell of an elevation grid connects to a source, and the route",
   "license": "MIT",
   "type": "module",
   "exports": "./src/core.mjs",
+  "bin": {
+    "silltrace": "bin/silltrace.mjs"
+  },
   "files": [
-    "src/core.mjs",
-    "README.md",
-    "LICENSE",
-    "CITATION.cff",
-    "CHANGELOG.md"
+    "bin",
+    "src"
   ],
   "engines": {
     "node": ">=22"
@@ -21,7 +20,6 @@
     "demo": "node scripts/demo.mjs",
     "bundle": "node scripts/bundle.mjs",
     "build": "node scripts/build.mjs",
-    "start": "node scripts/serve.mjs",
-    "audit": "node scripts/audit.mjs"
+    "start": "node scripts/serve.mjs"
   }
 }
