@@ -68,8 +68,16 @@ export function parseGrid(text) {
 
   for (let y = 0; y < height; y++) {
     const fields = rows[y].split(',', width + 1);
+    const quoted = fields.findIndex(field => field.includes('"'));
+    if (quoted !== -1) {
+      throw new RangeError('Row ' + (y + 1) + ', column ' + (quoted + 1) +
+        ' contains a quote. Use an unquoted elevation without a thousands separator.');
+    }
     if (fields.length !== width) {
-      throw new RangeError('Row ' + (y + 1) + ' requires exactly ' + width + ' comma-separated cells.');
+      const column = Math.min(fields.length, width) + 1;
+      const problem = fields.length < width ? 'missing' : 'extra';
+      throw new RangeError('Row ' + (y + 1) + ', column ' + column + ' is ' + problem +
+        '. Expected ' + width + ' comma-separated cells.');
     }
     for (let x = 0; x < width; x++) {
       const field = fields[x].trim();

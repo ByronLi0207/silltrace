@@ -48,6 +48,31 @@ At water level 2: 9562 cells connected, 13853 low but isolated, 585 above the wa
 | `--level` | also count the cells connected at this water level | |
 | `--route` | print the route as CSV instead of the summary | |
 
+## GeoTIFF connectivity mask
+
+The command line also reads a GeoTIFF. With [examples/drainage-basin.tif](examples/drainage-basin.tif) in the working directory:
+
+```sh
+npx github:ByronLi0207/silltrace drainage-basin.tif --source 0,0 --level 1203 --mask
+```
+
+```text
+NCOLS 6
+NROWS 5
+XLLCORNER 608450
+YLLCORNER 5442090
+CELLSIZE 2
+NODATA_VALUE -9999
+1 1 0 0 0 0
+1 1 0 0 0 0
+1 1 0 0 0 0
+0 0 0 0 0 -9999
+0 0 0 0 0 0
+```
+
+Redirect the output to a `.asc` file and assign the source CRS in your GIS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData.
+Use a north-up, square-cell, single-band classic GeoTIFF up to 16 MiB with Float32 or signed Int16 samples, uncompressed or Deflate. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
+
 ## Input format
 
 A plain CSV of elevations with no header: one line per grid row, one value per cell. An empty field or `NA` marks a missing cell, which blocks the water. Grids can have up to 250,000 cells and 1,000 cells per side.

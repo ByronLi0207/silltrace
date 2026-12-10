@@ -40,7 +40,7 @@ test('createGrid rejects dimensions, lengths, and invalid elevation values', () 
 });
 
 test('parseGrid accepts BOM, CRLF, scientific notation, and missing cells', () => {
-  const grid = parseGrid('\uFEFF -2.5, ,NA\r\n.5, 2e+3, +3.\r\n');
+  const grid = parseGrid('\uFEFF -2.5, ,nA\r\n.5, 2e+3, +3.\r\n');
   assert.equal(grid.width, 3);
   assert.equal(grid.height, 2);
   assert.deepEqual(Array.from(grid.elevations), [-2.5, NaN, NaN, 0.5, 2000, 3]);
@@ -57,11 +57,22 @@ test('parseGrid keeps a blank single-column row and discards one terminal line e
 test('parseGrid rejects malformed data with actionable positions', () => {
   assert.throws(() => parseGrid(''), /finite elevation|empty/i);
   assert.throws(() => parseGrid('1,2\n3'), /row 2/i);
+  assert.throws(() => parseGrid('\uFEFFElevation,eLeVaTiOn\r\n1,2\r\n'), /row 1, column 1/i);
   for (const malformed of ['"2"', '0x10', 'Infinity', '1e999', '1e10', '3m']) {
     assert.throws(() => parseGrid('0,1\n2,' + malformed), /row 2, column 2/i);
   }
   assert.throws(() => parseGrid('1'.repeat(MAX_CSV_BYTES + 1)), /too large/i);
   assert.throws(() => parseGrid('0,'.repeat(MAX_DIMENSION) + '0'), /dimensions/i);
+});
+
+test('parseGrid reports the first missing or extra column on a ragged row', () => {
+  assert.throws(() => parseGrid('1,2,3\r\n4,5\r\n'), /row 2, column 3.*missing/i);
+  assert.throws(() => parseGrid('1,2\r\n3,4,5,6\r\n'), /row 2, column 3.*extra/i);
+  assert.throws(() => parseGrid('1,2\r\n\r\n3,4\r\n'), /row 2, column 2.*missing/i);
+});
+
+test('parseGrid identifies a quoted thousands separator before counting columns', () => {
+  assert.throws(() => parseGrid('\uFEFF1,2\r\n3,"1,234.5"\r\n'), /row 2, column 2.*thousands separator/i);
 });
 
 test('a lower, longer route beats the direct route over a high ridge', () => {

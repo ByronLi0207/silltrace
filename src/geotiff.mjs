@@ -1,0 +1,257 @@
+import { readFileSync, statSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
+import { cellClass, createGrid, MAX_CELLS, MAX_DIMENSION } from './core.mjs';
+
+const MAX_BYTES = 16 * 1024 * 1024;
+const ASCII_NO_DATA = -9999;
+const TAG = {
+  subfileType: 254, width: 256, height: 257, bits: 258, compression: 259,
+  photometric: 262, stripOffsets: 273, orientation: 274, samples: 277,
+  rowsPerStrip: 278, stripBytes: 279, predictor: 317, tileWidth: 322,
+  tileHeight: 323, tileOffsets: 324, tileBytes: 325, subDirectories: 330,
+  sampleFormat: 339, pixelScale: 33550, tiepoint: 33922, transform: 34264,
+  geoKeys: 34735, gdalMetadata: 42112, noData: 42113,
+};
+const TIFF_TYPES = {
+  2: [1, 'getUint8'], 3: [2, 'getUint16'], 4: [4, 'getUint32'],
+  12: [8, 'getFloat64'], 13: [4, 'getUint32'],
+};
+
+function region(bytes, offset, length, label) {
+  if (offset + length > bytes.length) throw new Error(`${label} extends beyond the end of the file.`);
+  return bytes.subarray(offset, offset + length);
+}
+
+function readDirectory(bytes, offset, littleEndian) {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (offset < 8) throw new Error('Invalid GeoTIFF directory offset.');
+  region(bytes, offset, 2, 'Image directory');
+  const count = data.getUint16(offset, littleEndian);
+  region(bytes, offset + 2, 12 * count + 4, 'Image directory');
+  const entries = new Map();
+  for (let index = 0; index < count; index++) {
+    const entry = offset + 2 + 12 * index;
+    const id = data.getUint16(entry, littleEndian);
+    if (entries.has(id)) throw new Error(`Duplicate GeoTIFF tag ${id}.`);
+    entries.set(id, entry);
+  }
+
+  function tag(id, types = [3, 4]) {
+    const entry = entries.get(id);
+    if (entry === undefined) return undefined;
+    const type = data.getUint16(entry + 2, littleEndian);
+    const length = data.getUint32(entry + 4, littleEndian);
+    if (!types.includes(type) || length === 0) throw new Error(`Invalid GeoTIFF tag ${id}.`);
+    const [size, getter] = TIFF_TYPES[type];
+    const start = length * size <= 4 ? entry + 8 : data.getUint32(entry + 8, littleEndian);
+    const raw = region(bytes, start, length * size, `Tag ${id}`);
+    if (type === 2) return raw.toString('ascii').replace(/\0.*$/s, '').trim();
+    return Array.from({ length }, (_, index) => data[getter](start + index * size, littleEndian));
+  }
+
+  function scalar(id, fallback) {
+    const values = tag(id);
+    if (!values && fallback !== undefined) return fallback;
+    if (values?.length !== 1) throw new Error(`Expected one value for GeoTIFF tag ${id}.`);
+    return values[0];
+  }
+
+  return { tag, scalar, has: id => entries.has(id), next: data.getUint32(offset + 2 + count * 12, littleEndian) };
+}
+
+function checkImageDirectories(bytes, main, offset, littleEndian) {
+  const seen = new Set([offset]);
+  const pending = [main];
+  while (pending.length) {
+    const directory = pending.pop();
+    const flags = directory.scalar(TAG.subfileType, 0);
+    if (flags & 4) throw new Error('GeoTIFF internal masks are unsupported; use a DEM with a NoData value.');
+    if (directory !== main && !(flags & 1)) throw new Error('Use a GeoTIFF with one main image.');
+    for (const next of [directory.next, ...(directory.tag(TAG.subDirectories, [4, 13]) ?? [])]) {
+      if (next === 0) continue;
+      if (seen.has(next)) throw new Error('Repeated image directory in the GeoTIFF.');
+      seen.add(next);
+      pending.push(readDirectory(bytes, next, littleEndian));
+    }
+  }
+}
+
+function rasterRegistration(directory) {
+  const keys = directory.tag(TAG.geoKeys, [3]);
+  if (!keys) return 1;
+  if (keys[0] !== 1 || !(keys.length >= 4 + 4 * keys[3])) throw new Error('Invalid GeoTIFF key directory.');
+  for (let index = 4; index < 4 + 4 * keys[3]; index += 4) {
+    if (keys[index] !== 1025) continue;
+    const [, location, count, value] = keys.slice(index, index + 4);
+    if (location || count !== 1 || ![1, 2].includes(value)) {
+      throw new Error('GeoTIFF raster registration must be PixelIsArea or PixelIsPoint.');
+    }
+    return value;
+  }
+  return 1;
+}
+
+function asciiPlacement(directory, height) {
+  const { tag } = directory;
+  const matrix = tag(TAG.transform, [12]);
+  let x, y, dx, dy;
+  if (matrix) {
+    if (matrix.length !== 16 || !matrix.every(Number.isFinite) || matrix[1] || matrix[4] ||
+        matrix[12] || matrix[13] || matrix[14] || matrix[15] !== 1) {
+      throw new Error('ASCII grids require a north-up GeoTIFF without rotation or shear.');
+    }
+    [dx, x, dy, y] = [matrix[0], matrix[3], -matrix[5], matrix[7]];
+  } else {
+    const scale = tag(TAG.pixelScale, [12]);
+    const tie = tag(TAG.tiepoint, [12]);
+    if (scale?.length !== 3 || tie?.length !== 6) {
+      throw new Error('ASCII grids require GeoTIFF pixel size and a single tiepoint or an affine transform.');
+    }
+    [dx, dy] = scale;
+    x = tie[3] - tie[0] * dx;
+    y = tie[4] + tie[1] * dy;
+  }
+  if (!(dx > 0) || !(dy > 0) || ![dx, dy].every(Number.isFinite) ||
+      Math.abs(dx - dy) > 1e-9 * Math.max(dx, dy)) {
+    throw new Error('ASCII grids require a north-up GeoTIFF with square cells.');
+  }
+  if (rasterRegistration(directory) === 2) {
+    x -= dx / 2;
+    y += dy / 2;
+  }
+  const south = y - height * dy;
+  if (![x, south].every(Number.isFinite)) throw new Error('Invalid GeoTIFF grid coordinates.');
+  return { x, south, cellSize: dx };
+}
+
+function readSamples(bytes, directory, littleEndian, width, height) {
+  const { tag, scalar } = directory;
+  const bits = scalar(TAG.bits);
+  const format = scalar(TAG.sampleFormat, 1);
+  const floating = bits === 32 && format === 3;
+  if (!floating && !(bits === 16 && format === 2)) {
+    throw new Error('GeoTIFF elevations must be Float32 or signed Int16.');
+  }
+  const compression = scalar(TAG.compression, 1);
+  if (![1, 8, 32946].includes(compression)) throw new Error('GeoTIFF compression must be None or Deflate.');
+  const predictor = scalar(TAG.predictor, 1);
+  if (predictor !== 1 && predictor !== (floating ? 3 : 2)) {
+    throw new Error('Unsupported GeoTIFF predictor for the elevation sample type.');
+  }
+  const metadata = tag(TAG.gdalMetadata, [2]);
+  if (/\brole\s*=\s*["'](?:scale|offset)["']/i.test(metadata ?? '')) {
+    throw new Error('GeoTIFF band scale or offset is unsupported; convert the DEM to physical elevations first.');
+  }
+  const missingText = tag(TAG.noData, [2]);
+  const hasNumericNoData = missingText !== undefined && !/^[+-]?(?:nan|inf(?:inity)?)$/i.test(missingText);
+  const missing = hasNumericNoData ? Number(missingText) : NaN;
+  if (hasNumericNoData && (!missingText || !Number.isFinite(missing))) {
+    throw new Error('Invalid GeoTIFF NoData value.');
+  }
+  const noData = floating ? Math.fround(missing) : missing;
+
+  const tiled = directory.has(TAG.tileOffsets);
+  const blockWidth = tiled ? scalar(TAG.tileWidth) : width;
+  const blockHeight = tiled ? scalar(TAG.tileHeight) : Math.min(height, scalar(TAG.rowsPerStrip, height));
+  const offsets = tag(tiled ? TAG.tileOffsets : TAG.stripOffsets);
+  const byteCounts = tag(tiled ? TAG.tileBytes : TAG.stripBytes);
+  const sampleBytes = bits / 8;
+  if (!blockWidth || !blockHeight || blockWidth * blockHeight * sampleBytes > MAX_BYTES) {
+    throw new Error('Invalid or oversized GeoTIFF tile or strip.');
+  }
+  const columns = Math.ceil(width / blockWidth);
+  const blockCount = columns * Math.ceil(height / blockHeight);
+  if (offsets?.length !== blockCount || byteCounts?.length !== blockCount) {
+    throw new Error(`Expected ${blockCount} GeoTIFF ${tiled ? 'tiles' : 'strips'}.`);
+  }
+  const elevations = new Float64Array(width * height);
+  const rowBytes = blockWidth * sampleBytes;
+
+  for (let index = 0; index < blockCount; index++) {
+    const left = (index % columns) * blockWidth;
+    const top = Math.floor(index / columns) * blockHeight;
+    const usedRows = Math.min(blockHeight, height - top);
+    const usedColumns = Math.min(blockWidth, width - left);
+    const expected = rowBytes * (tiled ? blockHeight : usedRows);
+    const label = `GeoTIFF ${tiled ? 'tile' : 'strip'} at row ${top + 1}, column ${left + 1}`;
+    if (offsets[index] < 8 || byteCounts[index] === 0) throw new Error(`${label} has no sample data.`);
+    let block = region(bytes, offsets[index], byteCounts[index], label);
+    if (compression !== 1) {
+      try {
+        block = inflateSync(block, { maxOutputLength: expected });
+      } catch {
+        throw new Error(`${label} has invalid Deflate data.`);
+      }
+    }
+    if (block.length !== expected) throw new Error(`${label} must decode to ${expected} bytes.`);
+    const data = new DataView(block.buffer, block.byteOffset, block.length);
+    const sample = new DataView(new ArrayBuffer(4));
+    for (let y = 0; y < usedRows; y++) {
+      const start = y * rowBytes;
+      if (predictor === 3) {
+        // Floating predictor stores the most significant byte plane first.
+        for (let byte = start + 1; byte < start + rowBytes; byte++) block[byte] += block[byte - 1];
+      }
+      let previous = 0;
+      for (let x = 0; x < usedColumns; x++) {
+        const offset = start + x * sampleBytes;
+        let value;
+        if (predictor === 3) {
+          for (let plane = 0; plane < 4; plane++) sample.setUint8(plane, block[start + plane * blockWidth + x]);
+          value = sample.getFloat32(0);
+        } else if (floating) {
+          value = data.getFloat32(offset, littleEndian);
+        } else {
+          value = data.getInt16(offset, littleEndian);
+          if (predictor === 2) value = previous = ((previous + value) << 16) >> 16;
+        }
+        elevations[(top + y) * width + left + x] = Number.isFinite(value) && value !== noData ? value : NaN;
+      }
+    }
+  }
+  return elevations;
+}
+
+export function readGeoTiff(path, needsPlacement) {
+  const file = statSync(path);
+  if (!file.isFile() || file.size > MAX_BYTES) throw new Error('Use a regular GeoTIFF file of at most 16 MiB.');
+  const bytes = readFileSync(path);
+  const order = bytes.toString('ascii', 0, 2);
+  const littleEndian = order === 'II';
+  if (bytes.length < 8 || (!littleEndian && order !== 'MM')) throw new Error('Invalid GeoTIFF header.');
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (data.getUint16(2, littleEndian) !== 42) throw new Error('Use a classic TIFF file; BigTIFF is unsupported.');
+  const offset = data.getUint32(4, littleEndian);
+  const directory = readDirectory(bytes, offset, littleEndian);
+  const { scalar } = directory;
+  if (scalar(TAG.samples, 1) !== 1) throw new Error('Use a single-band GeoTIFF.');
+  if (![0, 1].includes(scalar(TAG.photometric, 1)) || scalar(TAG.orientation, 1) !== 1) {
+    throw new Error('Use a grayscale GeoTIFF with top-left orientation.');
+  }
+  const width = scalar(TAG.width);
+  const height = scalar(TAG.height);
+  if (!width || !height || width > MAX_DIMENSION || height > MAX_DIMENSION || width * height > MAX_CELLS) {
+    throw new Error(`Crop the GeoTIFF to ${MAX_DIMENSION} pixels per side and ${MAX_CELLS} cells or fewer.`);
+  }
+  checkImageDirectories(bytes, directory, offset, littleEndian);
+  const placement = needsPlacement ? asciiPlacement(directory, height) : null;
+  const grid = createGrid(width, height, readSamples(bytes, directory, littleEndian, width, height));
+  return { grid, placement };
+}
+
+export function asciiMask(result, level, { x, south, cellSize }) {
+  const { grid: { width, height, elevations }, levels } = result;
+  const lines = [
+    `NCOLS ${width}`, `NROWS ${height}`, `XLLCORNER ${x}`, `YLLCORNER ${south}`,
+    `CELLSIZE ${cellSize}`, `NODATA_VALUE ${ASCII_NO_DATA}`,
+  ];
+  for (let start = 0; start < elevations.length; start += width) {
+    const row = [];
+    for (let index = start; index < start + width; index++) {
+      const status = cellClass(elevations[index], levels[index], level);
+      row.push(status === 'missing' ? ASCII_NO_DATA : Number(status === 'connected'));
+    }
+    lines.push(row.join(' '));
+  }
+  return lines.join('\n') + '\n';
+}
