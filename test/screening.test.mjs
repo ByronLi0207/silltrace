@@ -7,9 +7,10 @@ import { parseAssets, screeningMapUnit, screeningReport } from '../src/screening
 const header = 'asset_id,easting_m,northing_m';
 
 test('asset CSV accepts export headers, quoted thousands, blank rows and dates', () => {
-  const assets = parseAssets('\uFEFF\r\n Asset ID , ASSET_TYPE , Easting (m) , NORTHING_m , Inspection Date\r\n'
+  const { assets, dateLabel } = parseAssets('\uFEFF\r\n Asset ID , ASSET_TYPE , Easting (m) , NORTHING_m , Inspection Date\r\n'
     + '001,"Culvert, east", "1,250.5", "4,250,000",2026-12-10\r\n\r\n'
     + 'ST-002,"Pond ""B""\r\nplatform",1251,4250001,12/10/2026\r\n', 'assets.csv');
+  assert.equal(dateLabel, 'Inspection date');
   assert.deepEqual(assets, [
     { id: '001', x: 1250.5, y: 4250000, type: 'Culvert, east', date: '2026-12-10' },
     { id: 'ST-002', x: 1251, y: 4250001, type: 'Pond "B"\r\nplatform', date: '12/10/2026' },
@@ -42,8 +43,8 @@ test('screening reports sources, units and hand-checked asset thresholds', () =>
   const grid = parseGrid('1,6,2,NA\n2,5,2,NA\n3,4,3,8');
   const result = solve(grid, [0]);
   const georeferencing = { transform: [0, 1, 0, 3, 0, -1], pixelOffset: 0, tags: [] };
-  const assets = parseAssets(`${header},asset_type\n001,2.5,2.5,\nS-2,3.5,2.5,\nS-3,4.5,2.5,\nS-4,3.5,0.5,Gate`, 'assets.csv');
-  const { text } = screeningReport(assets, result, georeferencing, {
+  const input = parseAssets(`${header},asset_type\n001,2.5,2.5,\nS-2,3.5,2.5,\nS-3,4.5,2.5,\nS-4,3.5,0.5,Gate`, 'assets.csv');
+  const text = screeningReport(input, result, georeferencing, {
     levels: [3, 4], sourceCoordinates: [[0.5, 2.5]],
     elevationUnit: 'm', verticalDatum: 'NAVD 88', dem: 'terrain.tif', format: 'csv',
   });
@@ -61,8 +62,8 @@ test('screening reports sources, units and hand-checked asset thresholds', () =>
 test('screening CSV omits elevations when all assets are outside the DEM', () => {
   const grid = parseGrid('0,2,0');
   const georeferencing = { transform: [0, 1, 0, 1, 0, -1], pixelOffset: 0, tags: [] };
-  const assets = parseAssets(`${header}\nST-1,4.5,0.5`, 'assets.csv');
-  const { text } = screeningReport(assets, solve(grid, [0]), georeferencing, {
+  const input = parseAssets(`${header}\nST-1,4.5,0.5`, 'assets.csv');
+  const text = screeningReport(input, solve(grid, [0]), georeferencing, {
     levels: [2], sourceCoordinates: [[0.5, 0.5]],
     elevationUnit: 'm', verticalDatum: 'Local', dem: 'terrain.tif', format: 'csv',
   });
@@ -71,23 +72,25 @@ test('screening CSV omits elevations when all assets are outside the DEM', () =>
     + 'ST-1,4.5,0.5,2,Outside the DEM,m,Local,4,"0.5,0.5",See DEM,terrain.tif\r\n');
 });
 
-test('screening CSV preserves text, records all inlets and shields formula-like attributes', () => {
+test('screening CSV keeps the survey date when both date fields are present', () => {
   const grid = parseGrid('0,2,0');
   const georeferencing = { transform: [0, 1, 0, 1, 0, -1], pixelOffset: 0, tags: [] };
-  const assets = parseAssets(`${header},asset_type,survey_date\n000018,1.5,0.5,"+Gate, west",2026-12-10`, 'assets.csv');
-  const { text } = screeningReport(assets, solve(grid, [0, 2]), georeferencing, {
+  const input = parseAssets(`${header},asset_type,survey_date,inspection_date\n`
+    + '000018,1.5,0.5,"+Gate, west",2026-12-10,2026-12-11', 'assets.csv');
+  const text = screeningReport(input, solve(grid, [0, 2]), georeferencing, {
     levels: [2], sourceCoordinates: [[0.5, 0.5], [2.5, 0.5]],
     elevationUnit: 'm', verticalDatum: 'Local', dem: 'terrain.tif', format: 'csv',
   });
+  assert.match(text, /^\uFEFFAsset ID,Asset type,Survey date,/);
   assert.ok(text.includes(`000018,"'+Gate, west",2026-12-10,1.5,0.5,2,2,2,Connected,m,Local,4,"0.5,0.5 / 2.5,0.5"`));
 });
 
 test('Markdown screening puts run metadata above the asset rows', () => {
   const dem = 'examples/drainage-basin.tif';
   const { grid, georeferencing } = readGeoTiff(dem, false, true);
-  const assets = parseAssets(`${header},asset_type\nST-1,608451,5442099,"Gate | <east>"`, 'assets.csv');
-  const { text } = screeningReport(assets, solve(grid, [0]), georeferencing, {
-    levels: [1203, 1204], sourceCoordinates: [[608451, 5442099]],
+  const input = parseAssets(`${header},asset_type\n"ST-1 | <east>",608451,5442099,Gate`, 'assets.csv');
+  const text = screeningReport(input, solve(grid, [0]), georeferencing, {
+    levels: [1203, 1203.0001], sourceCoordinates: [[608451, 5442099]],
     elevationUnit: 'm', verticalDatum: 'Local', dem, format: 'md',
   });
   const [metadata, table] = text.trimEnd().split('\n\n');
@@ -99,9 +102,9 @@ test('Markdown screening puts run metadata above the asset rows', () => {
     '- Coordinate system: EPSG:26910',
     '- DEM: examples/drainage-basin.tif',
   ]);
-  assert.match(table, /^\| Asset ID \| Asset type \| Survey date \| Easting \(m\) \| Northing \(m\) \| Ground elevation \| First connected at \| Water level \| Status \|\n/);
-  assert.match(table, /^\| ST-1 \| Gate \\\| &lt;east&gt; \|.*\| 1203 \| Connected \|$/m);
-  assert.match(table, /^\| ST-1 \| Gate \\\| &lt;east&gt; \|.*\| 1204 \| Connected \|$/m);
+  assert.match(table, /^\| Asset ID \| Ground elevation \| First connected at \| Water level \| Status \|\n/);
+  assert.match(table, /^\| ST-1 \\\| &lt;east&gt; \|.*\| 1203 \| Connected \|$/m);
+  assert.match(table, /^\| ST-1 \\\| &lt;east&gt; \|.*\| 1203\.0001 \| Connected \|$/m);
 });
 
 test('a feet-based DEM cannot be joined to metre coordinates', () => {

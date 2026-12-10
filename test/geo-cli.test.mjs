@@ -165,15 +165,14 @@ test('the CLI screens original Luling coordinates in US survey feet', (t) => {
   const { status, stderr, stdout } = run(luling, '--source-xy', '3623773,507375', '--assets', assets,
     '--levels', '0.9,1,1.2', '--elevation-unit', 'US survey ft', '--vertical-datum', 'NAVD88', '--report', output);
   assert.equal(status, 0, stderr);
-  assert.equal(stdout, '2 assets screened. At 0.9 US survey ft: 1 connected. At 1 US survey ft: 2 connected. '
-    + `At 1.2 US survey ft: 2 connected. Wrote ${output}.\n`);
+  assert.equal(stdout, `2 assets screened at 3 water levels. Wrote ${output}.\n`);
   const [header, ...rows] = readFileSync(output, 'utf8').trimEnd().split('\r\n');
-  assert.equal(header, '\uFEFFAsset ID,Asset type,Survey date,Easting (US survey ft),Northing (US survey ft),'
+  assert.equal(header, '\uFEFFAsset ID,Asset type,Inspection date,Easting (US survey ft),Northing (US survey ft),'
     + 'Ground elevation,First connected at,Water level,Status,Elevation unit,Vertical datum,Neighbors,'
-    + 'Source coordinates (US survey ft),Coordinate system,DEM,Horizontal unit');
+    + 'Source coordinates (US survey ft),Coordinate system,DEM');
   assert.equal(rows.length, 6);
   const prefix = '00018,"Culvert, east",12/10/2026,3623953,507195,';
-  const suffix = ',US survey ft,NAVD88,4,"3623773,507375",EPSG:3452,luling.tif,US survey ft';
+  const suffix = ',US survey ft,NAVD88,4,"3623773,507375",EPSG:3452,luling.tif';
   const target = rows.slice(0, 3).map(row => {
     assert.ok(row.startsWith(prefix) && row.endsWith(suffix), row);
     return row.slice(prefix.length, -suffix.length).split(',');
@@ -194,17 +193,18 @@ test('the US survey foot Markdown keeps run metadata above a narrow results tabl
   const assets = join(directory, 'assets.csv');
   const output = join(directory, 'screening.md');
   writeFileSync(assets, 'asset_id,easting_ftUS,northing_ftUS\nDEMO-01,3623953,507195\n');
-  const { status, stderr } = run(luling, '--source-xy', '3623773,507375', '--assets', assets, '--level', '0.9',
+  const { status, stderr, stdout } = run(luling, '--source-xy', '3623773,507375', '--assets', assets, '--level', '0.9',
     '--elevation-unit', 'US survey ft', '--vertical-datum', 'NAVD88', '--report', output);
   assert.equal(status, 0, stderr);
+  assert.equal(stdout, `1 asset screened at 0.9 US survey ft. Wrote ${output}.\n`);
   const [metadata, table] = readFileSync(output, 'utf8').trimEnd().split('\n\n');
   assert.deepEqual(metadata.split('\n'), [
     '- Elevation unit: US survey ft', '- Vertical datum: NAVD88', '- Neighbors: 4',
     '- Source coordinates (US survey ft): 3623773,507375', '- Coordinate system: EPSG:3452',
-    '- DEM: luling.tif', '- Horizontal unit: US survey ft',
+    '- DEM: luling.tif', '- Water level: 0.9',
   ]);
-  assert.match(table, /^\| Asset ID \| Ground elevation \| First connected at \| Water level \| Status \|\n/);
-  assert.match(table, /\| DEMO-01 \| [\d.]+ \| [\d.]+ \| 0\.9 \| Low but isolated \|$/m);
+  assert.match(table, /^\| Asset ID \| Ground elevation \| First connected at \| Status \|\n/);
+  assert.match(table, /^\| DEMO-01 \| 0\.867 \| 0\.973 \| Low but isolated \|$/m);
 });
 
 test('a missing or wrong unit in asset headers identifies the relevant field', (t) => {

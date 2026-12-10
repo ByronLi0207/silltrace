@@ -203,11 +203,11 @@ try {
     : !geoTiff || needsGeoreferencing ? `${path}: ${error.message}` : error.message, false);
 }
 
-let assets, mapUnit;
+let facilityInput, mapUnit;
 if (screening) {
   try {
     mapUnit = screeningMapUnit(georeferencing, path);
-    assets = parseAssets(readFileSync(assetsPath, 'utf8'), assetsPath, mapUnit);
+    facilityInput = parseAssets(readFileSync(assetsPath, 'utf8'), assetsPath, mapUnit);
   } catch (error) {
     fail(error.code ? `cannot read ${assetsPath}. Give a readable CSV file. ${error.message}` : error.message, false);
   }
@@ -333,23 +333,19 @@ function writeOutput(output, option, type, content, raster = false) {
 if (screening) {
   let report;
   try {
-    report = screeningReport(assets, result, georeferencing, {
+    report = screeningReport(facilityInput, result, georeferencing, {
       ...parameters, mapUnit, levels: reportLevels, format: reportFormat,
       sourceCoordinates: sourcePoints.map(point => point.xy),
     });
   } catch (error) {
     fail(error.message, false);
   }
-  writeOutput(reportPath, 'report', 'report', () => report.text);
-  const count = `${assets.length} ${assets.length === 1 ? 'asset' : 'assets'}`;
-  if (mapUnit === 'm') {
-    const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
-      : `${reportLevels.length} water levels`;
-    console.log(`${count} screened at ${waterLevels}. Wrote ${reportPath}.`);
-  } else {
-    const summary = reportLevels.map((level, index) => `${level} ${elevationUnit}: ${report.connected[index]} connected`);
-    console.log(`${count} screened. At ${summary.join('. At ')}. Wrote ${reportPath}.`);
-  }
+  writeOutput(reportPath, 'report', 'report', () => report);
+  const { length } = facilityInput.assets;
+  const count = `${length} ${length === 1 ? 'asset' : 'assets'}`;
+  const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
+    : `${reportLevels.length} water levels`;
+  console.log(`${count} screened at ${waterLevels}. Wrote ${reportPath}.`);
 } else if (thresholdTiff !== undefined) {
   writeOutput(thresholdTiff, 'threshold-tif', 'GeoTIFF',
     () => geoTiffThresholds(result, georeferencing, parameters), true);
