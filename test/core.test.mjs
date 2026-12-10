@@ -82,8 +82,19 @@ test('parseGrid explains how to fix a header in the elevation grid', () => {
   assert.throws(() => parseGrid(csv), /row 1, column 1.*remove.*header/i);
 });
 
-test('parseGrid identifies a quoted thousands separator before counting columns', () => {
-  assert.throws(() => parseGrid('\uFEFF1,2\r\n3,"1,234.5"\r\n'), /row 2, column 2.*thousands separator/i);
+test('parseGrid reads quoted thousands as one elevation per field', () => {
+  const grid = parseGrid('\uFEFF"1,250","12,480","+1,250.5"\r\n"-123,456,789.25",NA,"1,005"\r\n');
+  assert.equal(grid.width, 3);
+  assert.equal(grid.height, 2);
+  assert.deepEqual(Array.from(grid.elevations), [1250, 12480, 1250.5, -123456789.25, NaN, 1005]);
+  assert.throws(() => parseGrid('0,"1,250"\n0'), /row 2, column 2.*missing/i);
+});
+
+test('parseGrid explains how to fix invalid quoted thousands at the correct cell', () => {
+  for (const input of ['0,125', '01,250', '1,25', '12,34,567', '1,2500', '1234,567']) {
+    assert.throws(() => parseGrid(`1,2\r\n3,"${input}"\r\n`),
+      /row 2, column 2.*decimal point.*three digits/i, input);
+  }
 });
 
 test('a lower, longer route beats the direct route over a high ridge', () => {

@@ -32,6 +32,46 @@ test('a cell outside the grid is a usage error', () => {
   assert.match(stderr, /inside the 200 x 120 grid/);
 });
 
+test('rejects a nonzero CSV elevation that would round to zero', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'tiny.csv');
+  for (const elevation of ['1e-325', '-1e-325']) {
+    writeFileSync(path, `0,${elevation}\n`);
+    const result = run(path, '--source', '0,0', '--target', '1,0', '--level', '0');
+    assert.equal(result.status, 2, result.stdout);
+    assert.equal(result.stdout, '');
+    assert.ok(result.stderr.includes(`${path}:`));
+    assert.match(result.stderr, /row 1, column 2.*too small.*elevation units/i);
+  }
+  writeFileSync(path, '0e-325,5e-324\n');
+  const valid = run(path, '--source', '0,0', '--target', '1,0', '--level', '0');
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /^Connects at water level: 5e-324$/m);
+});
+
+test('rejects fractional cell indices even when they round to integers', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'edge.csv');
+  writeFileSync(path, '0,9\n9,1\n');
+
+  const source = run(path, '--source', '0.99999999999999999,0', '--target', '1,1');
+  assert.equal(source.status, 2, source.stdout);
+  assert.equal(source.stdout, '');
+  assert.ok(source.stderr.includes(`${path}:`));
+  assert.match(source.stderr, /--source, column 1.*whole number/i);
+
+  const target = run(path, '--source', '0,0', '--target', '1,1e-325');
+  assert.equal(target.status, 2, target.stdout);
+  assert.equal(target.stdout, '');
+  assert.match(target.stderr, /--target, column 2.*whole number/i);
+
+  const valid = run(path, '--source', '0e-325,0.0', '--target', '0.1e1,10e-1');
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /^Source \(0, 0\), target \(1, 1\)$/m);
+});
+
 test('a negative water level can follow --level as a separate argument', () => {
   const { status, stdout, stderr } = run(grid, '--source', '5,60', '--target', '150,60', '--level', '-2.5');
   assert.equal(status, 0, stderr);

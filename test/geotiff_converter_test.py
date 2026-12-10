@@ -3,7 +3,7 @@
 # dependencies = ["rasterio==1.4.4", "numpy>=1.24"]
 # ///
 
-"""Exercise affine sidecars and non-affine GeoTIFF inputs."""
+"""Exercise GeoTIFF conversion and affine sidecars."""
 
 import hashlib
 import json
@@ -47,8 +47,11 @@ class GeoTiffConverterTest(unittest.TestCase):
         self.directory = Path(scratch.name)
 
     def convert(self, source, output, *options, decimals=0):
+        args = [sys.executable, str(CONVERTER), str(source), str(output), *options]
+        if decimals is not None:
+            args.extend(("--decimals", str(decimals)))
         return subprocess.run(
-            [sys.executable, str(CONVERTER), str(source), str(output), *options, "--decimals", str(decimals)],
+            args,
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -96,6 +99,31 @@ class GeoTiffConverterTest(unittest.TestCase):
 
     def test_rejects_rpc_for_spatial_metadata(self):
         self.assert_non_affine_rejected(use_gcps=False)
+
+    def test_scales_wide_integers_before_rounding_to_binary64(self):
+        source = self.directory / "wide.tif"
+        csv = self.directory / "wide.csv"
+        start = 2**53
+        with rasterio.open(
+            source, "w", driver="GTiff", width=3, height=1, count=1,
+            dtype="uint64", crs="EPSG:26910", transform=Affine(2, 0, 608450, 0, -2, 5442100),
+        ) as raster:
+            raster.write(np.array([[start, start + 1, start + 2]], dtype="uint64"), 1)
+            raster.scales = (1,)
+            raster.offsets = (-start,)
+
+        result = self.convert(source, csv, decimals=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(csv.read_bytes(), b"0.0,1.0,2.0\n")
+
+        with rasterio.open(source, "r+") as raster:
+            raster.offsets = (1_000_000_000 - start,)
+        invalid_csv = self.directory / "outside.csv"
+        result = self.convert(source, invalid_csv, decimals=None)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{source}: band 1, row 1, column 2", result.stderr)
+        self.assertIn("Correct the band's scale or offset", result.stderr)
+        self.assertFalse(invalid_csv.exists())
 
     def test_affine_sidecar_matches_rotated_scaled_and_masked_csv(self):
         source = self.directory / "rotated.tif"

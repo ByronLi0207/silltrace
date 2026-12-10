@@ -1,4 +1,5 @@
 import { cellClass } from './core.mjs';
+import { float32NoDataMatches } from './geotiff.mjs';
 
 const STRIP_OFFSET = 273;
 const NO_DATA = 42113;
@@ -7,8 +8,8 @@ export function geoTiffMask(result, level, { littleEndian, tags, noData }) {
   const { grid: { width, height, elevations }, levels } = result;
   let missing = Math.fround(Number(noData?.replace(/^([+-]?)inf(?:inity)?$/i, '$1Infinity')));
   let replacementTag;
-  // A source sentinel that aliases a mask class needs a distinct output value.
-  if (missing === 0 || missing === 1) {
+  // A source sentinel that aliases a mask class in GIS needs a distinct value.
+  if (float32NoDataMatches(0, missing) || float32NoDataMatches(1, missing)) {
     missing = -9999;
     replacementTag = '-9999';
   } else if (noData === undefined && elevations.some(Number.isNaN)) {

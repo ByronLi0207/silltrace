@@ -94,9 +94,9 @@ node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --
 Use `X,Y` in the DEM's CRS and repeat `--source-xy` for multiple inlets. `--mask-tif` also accepts `--source COL,ROW`.
 Use a self-contained GeoTIFF with an embedded affine transform. Open `connected.tif` alongside the DEM in GIS. The mask keeps the DEM's transform and CRS tags.
 
-The output has one Float32 band. Connected cells are 1 and other valid cells are 0. Missing cells keep their NoData value unless it would match 0 or 1, in which case they use -9999. Untagged missing cells use NaN.
+The output has one Float32 band. Connected cells are 1 and other valid cells are 0. Missing cells keep their NoData value unless GDAL would read 0 or 1 as missing. In that case, the mask uses -9999. Untagged missing cells use NaN.
 
-Use `--details` to see the source cells and class counts. This example selects one inlet by column and row. Choose a new path for each mask.
+Use `--details` to see the source cells and class counts. This example selects one inlet by column and row. Choose a new mask path with no matching `.aux.xml` or `.msk` file.
 
 ```sh
 node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-tif indexed.tif --details
@@ -104,7 +104,9 @@ node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-t
 
 ## Prepare an elevation CSV
 
-A CSV contains one grid row per line with the same number of fields on every row. Remove headers, attribute columns, quotes, and thousands separators. Use a decimal point. To keep a missing cell in place, use an empty field or `NA`. Use `NA` in each column of a fully missing row. Missing cells block water. CSV files can be up to 8 MiB, and grids can have up to 250,000 cells and 1,000 cells per side.
+A CSV contains one grid row per line with the same number of fields on every row. Remove headers and attribute columns. Use a decimal point. If you use thousands separators, group digits in threes from the right before the decimal point and put the entire field in double quotes. For example, `"1,234.5"` and `1234.5` give the same elevation, and each takes up one column.
+
+To keep a missing cell in place, use an empty field or `NA`. Use `NA` in each column of a fully missing row. Missing cells block water. CSV files can be up to 8 MiB, and grids can have up to 250,000 cells and 1,000 cells per side.
 
 ## Convert a GeoTIFF to CSV
 

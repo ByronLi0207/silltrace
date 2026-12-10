@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { parseGrid, solve, summarize, trace } from '../src/core.mjs';
 import { routeCsv } from '../src/export.mjs';
@@ -35,7 +35,7 @@ function fail(message, showUsage = true) {
   process.exit(2);
 }
 
-let values, positionals;
+let values, positionals, tokens;
 const args = process.argv.slice(2);
 // parseArgs treats a separate value starting with a dash as an option.
 for (let index = 0; index < args.length && args[index] !== '--'; index++) {
@@ -48,11 +48,12 @@ for (let index = 0; index < args.length && args[index] !== '--'; index++) {
   }
 }
 try {
-  ({ values, positionals } = parseArgs({
+  ({ values, positionals, tokens } = parseArgs({
     args,
     allowPositionals: true,
+    tokens: true,
     options: {
-      source: { type: 'string', multiple: true }, target: { type: 'string' },
+      source: { type: 'string' }, target: { type: 'string' },
       neighbors: { type: 'string', default: '4' },
       level: { type: 'string' },
       route: { type: 'boolean', default: false },
@@ -71,12 +72,19 @@ if (values.help) {
   process.exit(0);
 }
 const [path] = positionals;
-const [cellSource] = values.source ?? [];
-if (values.source?.length > 1) {
-  const location = path === undefined ? '' : `${path}: `;
-  fail(`${location}--source #2 (${values.source[1]}) repeats --source. `
-    + 'Give one --source COL,ROW or repeat --source-xy X,Y with a georeferenced GeoTIFF.', false);
+const seen = new Set();
+for (const { kind, name, value } of tokens) {
+  if (kind !== 'option' || value === undefined || name === 'source-xy') continue;
+  if (seen.has(name)) {
+    const location = path === undefined ? '' : `${path}: `;
+    const fix = name === 'source'
+      ? 'Give one --source COL,ROW or repeat --source-xy X,Y with a georeferenced GeoTIFF.'
+      : `Give --${name} once.`;
+    fail(`${location}--${name} #2 (${value}) repeats --${name}. ${fix}`, false);
+  }
+  seen.add(name);
 }
+const cellSource = values.source;
 const coordinates = values['source-xy'];
 const outputTiff = values['mask-tif'];
 const tiffMask = outputTiff !== undefined;
@@ -110,16 +118,34 @@ try {
   }
 } catch (error) {
   fail(error.code === 'ENOENT' ? `cannot read ${path}`
-    : needsGeoreferencing ? `${path}: ${error.message}` : error.message, false);
+    : !geoTiff || needsGeoreferencing ? `${path}: ${error.message}` : error.message, false);
+}
+
+function cellIndexNumber(text) {
+  const field = text.trim();
+  if (!field) return NaN;
+  const decimal = /^[+-]?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(field);
+  if (decimal) {
+    const [, integer, fraction = '', exponent = '0'] = decimal;
+    // A nonzero digit to the right of the shifted decimal point makes the index fractional.
+    const lastNonzero = (integer + fraction).search(/[1-9]0*$/);
+    if (lastNonzero >= 0 && lastNonzero >= integer.length + Number(exponent)) return NaN;
+  }
+  return Number(field);
 }
 
 function cell(text, name) {
   const parts = text.split(',');
-  const [column, row] = parts.map(Number);
-  if (parts.length !== 2 || parts.some(part => !part.trim()) || !Number.isInteger(column) || !Number.isInteger(row)
-      || column < 0 || row < 0 || column >= grid.width || row >= grid.height) {
-    fail(`--${name} must be COL,ROW inside the ${grid.width} x ${grid.height} grid`);
-  }
+  const gridRange = `inside the ${grid.width} x ${grid.height} grid`;
+  if (parts.length !== 2) fail(`${path}: --${name} must be COL,ROW ${gridRange}.`, false);
+  const limits = [grid.width, grid.height];
+  const [column, row] = parts.map((part, index) => {
+    const value = cellIndexNumber(part);
+    if (!Number.isInteger(value) || value < 0 || value >= limits[index]) {
+      fail(`${path}: --${name}, column ${index + 1}: give a whole number ${gridRange}.`, false);
+    }
+    return value;
+  });
   return row * grid.width + column;
 }
 const at = (index) => `(${index % grid.width}, ${Math.floor(index / grid.width)})`;
@@ -169,7 +195,7 @@ if (Number.isNaN(grid.elevations[source])) {
   fail(`${path}: source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
 }
 if (!mask && Number.isNaN(grid.elevations[target])) {
-  fail(`${coordinates ? path + ': ' : ''}target cell ${at(target)} has no elevation. Choose a --target cell with an elevation.`, false);
+  fail(`${path}: target cell ${at(target)} has no elevation. Choose a --target cell with an elevation.`, false);
 }
 
 let result, route;
@@ -188,6 +214,12 @@ function printLevelCounts(result, level) {
 
 if (tiffMask) {
   try {
+    for (const suffix of ['.aux.xml', '.msk']) {
+      const sidecar = outputTiff + suffix;
+      if (lstatSync(sidecar, { throwIfNoEntry: false })) {
+        fail(`${outputTiff}: sidecar ${sidecar} already exists. Choose a new --mask-tif path.`, false);
+      }
+    }
     writeFileSync(outputTiff, geoTiffMask(result, level, georeferencing), { flag: 'wx' });
   } catch (error) {
     fail(error.code === 'EEXIST' ? `${outputTiff} already exists. Choose a new --mask-tif path.`

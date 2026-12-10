@@ -10,6 +10,7 @@ import csv
 import hashlib
 import io
 import json
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +33,23 @@ def read_elevations(raster, band):
     valid = ~np.ma.getmaskarray(raw) & np.isfinite(raw.data)
     if not valid.any():
         raise ValueError("The elevation band has no finite valid cells.")
+
+    if raw.dtype.kind in "iu" and raw.dtype.itemsize == 8:
+        samples = raw.data[valid]
+        if max(abs(int(samples.min())), abs(int(samples.max()))) > 2**53:
+            exact_scale = Fraction(scale)
+            exact_offset = Fraction(offset)
+            values = np.zeros(raw.shape, dtype=np.float64)
+            for row, column in zip(*np.nonzero(valid)):
+                elevation = int(raw.data[row, column]) * exact_scale + exact_offset
+                if abs(elevation) > 1_000_000_000:
+                    raise ValueError(
+                        f"{raster.name}: band {band}, row {row + 1}, column {column + 1}: "
+                        "Scaled elevation must be between -1e9 and 1e9. Correct the band's scale or offset."
+                    )
+                values[row, column] = float(elevation)
+            return values, valid
+
     with np.errstate(over="ignore", invalid="ignore"):
         values = raw.data.astype(np.float64, copy=False) * scale + offset
     valid_values = values[valid]

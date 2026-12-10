@@ -56,7 +56,7 @@ Run these from the repository root. The guide gives the setup for each task.
 ## Input format
 
 - Use one row of elevations per CSV line, with the same number of fields on each line.
-- Use a decimal point and leave out headers, attribute columns, quotes, and thousands separators.
+- Leave out headers and attribute columns. Use a decimal point. If you use commas to group thousands, put the whole elevation in double quotes, as in `"1,234.5"`.
 - Use an empty field or `NA` for a missing cell. Use `NA` in every column of a fully missing row.
 - Cell indices are `COL,ROW`, counted from zero at the top left.
 - For GeoTIFFs, see the [format and georeferencing requirements](docs/usage.md#save-an-ascii-mask).

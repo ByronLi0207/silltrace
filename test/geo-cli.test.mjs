@@ -245,3 +245,61 @@ test('a sidecar CRS cannot silently replace the embedded CRS for a mask export',
   assert.match(stderr, /auxiliary metadata supplies georeferencing.*re-export.*CRS embedded/i);
   assert.equal(existsSync(output), false);
 });
+
+test('fractional Int16 NoData blocks a route in agreement with GDAL', () => {
+  // GDAL marks the middle sample of [7, -9999, 8] missing for NoData -9999.4.
+  const input = fileURLToPath(new URL('./fixtures/fractional-nodata.tif', import.meta.url));
+  const { status, stdout, stderr } = run(input, '--source', '0,0', '--target', '2,0', '--level', '8');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /The target cannot be reached from the source at any water level\./);
+  assert.match(stdout, /At water level 8: 1 cells connected, 1 low but isolated, 0 above the water, 1 missing elevation/);
+});
+
+test('Float32 samples close to NoData are missing in agreement with GDAL', (t) => {
+  const fixture = fileURLToPath(new URL('./fixtures/near-one-nodata.tif', import.meta.url));
+  const input = join(scratch(t), 'float32.tif');
+  const { bytes, data, little, tags } = tiff(fixture);
+  const strip = data.getUint32(tags.get(273).offset, little);
+  // GDAL also masks the value 1 next to the exact NoData sample 1.0000001192092896.
+  data.setFloat32(strip + 8, 1, little);
+  writeFileSync(input, bytes);
+  const { status, stdout, stderr } = run(input, '--source', '0,0', '--target', '2,0');
+  assert.equal(status, 2, stdout || stderr);
+  assert.ok(stderr.includes(`${input}:`), stderr);
+  assert.match(stderr, /target cell \(2, 0\) has no elevation.*Choose a --target cell with an elevation/);
+});
+
+test('a GeoTIFF mask replaces NoData close enough for GDAL to mask class 1', (t) => {
+  const input = fileURLToPath(new URL('./fixtures/near-one-nodata.tif', import.meta.url));
+  const output = join(scratch(t), 'near-one-mask.tif');
+  const { status, stdout, stderr } = run(input, '--source', '0,0', '--level', '0.05', '--mask-tif', output);
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^1 cell connected at water level 0\.05\./);
+  assert.equal(tiff(output).tags.get(42113).payload.toString('ascii'), '-9999\0');
+  assert.deepEqual(readMask(output), [[1, -9999, 0]]);
+});
+
+test('a north-up non-square grid locates an internal boundary without moving the outer edges', () => {
+  const input = fileURLToPath(new URL('./fixtures/non-square-edge.tif', import.meta.url));
+  const locate = (xy) => run(input, '--source-xy', xy, '--target', '6,0', '--level', '3', '--details');
+  const boundary = locate('608450.75,5442099.65');
+  assert.equal(boundary.status, 0, boundary.stderr);
+  assert.match(boundary.stdout, /Sources \(5, 0\), target \(6, 0\)/);
+  assert.match(boundary.stdout, /Connects at water level: 3/);
+  assert.match(boundary.stdout, /At water level 3: 2 cells connected/);
+  for (const [xy, column] of [
+    ['608450,5442100', 0],
+    ['608450.7499999999,5442099.65', 4],
+    ['608451.0499999999,5442099.65', 6],
+    ['608450.75,5442099.300000001', 5],
+  ]) {
+    const inside = locate(xy);
+    assert.equal(inside.status, 0, inside.stderr);
+    assert.ok(inside.stdout.includes(`Sources (${column}, 0), target (6, 0)`), inside.stdout);
+  }
+  for (const xy of ['608451.05,5442099.65', '608450.75,5442099.3']) {
+    const outside = locate(xy);
+    assert.equal(outside.status, 2, outside.stdout || outside.stderr);
+    assert.match(outside.stderr, /outside the 7 x 1 grid/);
+  }
+});

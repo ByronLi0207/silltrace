@@ -193,9 +193,20 @@ export function mapToCell({ transform: [x, a, b, y, d, e], determinant, pixelOff
   const dx = mapX - x;
   const dy = mapY - y;
   // PixelIsPoint anchors the transform at a sample center instead of a corner.
+  // On an axis-aligned raster, the determinant adds avoidable rounding at cell edges.
+  if (b === 0 && d === 0) {
+    return [Math.floor(dx / a + pixelOffset), Math.floor(dy / e + pixelOffset)];
+  }
   const column = Math.floor((e * dx - b * dy) / determinant + pixelOffset);
   const row = Math.floor((a * dy - d * dx) / determinant + pixelOffset);
   return [column, row];
+}
+
+export function float32NoDataMatches(value, noData) {
+  // Use the same Float32 comparison as GDAL's NoData mask.
+  const difference = Math.abs(Math.fround(value - noData));
+  const sum = Math.abs(Math.fround(value + noData));
+  return value === noData || difference < 2 * Math.fround(2 ** -23 * sum);
 }
 
 function readSamples(bytes, directory, littleEndian, width, height) {
@@ -222,7 +233,9 @@ function readSamples(bytes, directory, littleEndian, width, height) {
   if (hasNumericNoData && (!missingText || !Number.isFinite(missing))) {
     throw new Error('Invalid GeoTIFF NoData value.');
   }
-  const noData = floating ? Math.fround(missing) : missing;
+  // GDAL truncates fractional Int16 tags within the sample range.
+  const int16NoData = missing >= -32768 && missing <= 32767 ? Math.trunc(missing) : NaN;
+  const noData = floating ? Math.fround(missing) : int16NoData;
 
   const tiled = directory.has(TAG.tileOffsets);
   const blockWidth = tiled ? scalar(TAG.tileWidth) : width;
@@ -284,7 +297,8 @@ function readSamples(bytes, directory, littleEndian, width, height) {
           value = data.getInt16(offset, littleEndian);
           if (predictor === 2) value = previous = ((previous + value) << 16) >> 16;
         }
-        elevations[(top + y) * width + left + x] = Number.isFinite(value) && value !== noData ? value : NaN;
+        const isNoData = floating ? float32NoDataMatches(value, noData) : value === noData;
+        elevations[(top + y) * width + left + x] = Number.isFinite(value) && !isNoData ? value : NaN;
       }
     }
   }

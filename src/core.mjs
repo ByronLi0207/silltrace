@@ -4,6 +4,7 @@ export const MAX_CSV_BYTES = 8 * 1024 * 1024;
 
 const MAX_ELEVATION = 1e9;
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const QUOTED_THOUSANDS = /^"[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?"$/;
 const EDGE_STEPS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const ALL_STEPS = [...EDGE_STEPS, [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
@@ -49,9 +50,26 @@ export function createGrid(width, height, elevations) {
   return Object.freeze({ width, height, elevations: copy, min, max });
 }
 
+function splitCsvRow(row, limit) {
+  if (!row.includes('"')) return row.split(',', limit);
+  const fields = [];
+  let quoted = false;
+  let start = 0;
+  for (let index = 0; index < row.length; index++) {
+    if (row[index] === '"') quoted = !quoted;
+    if (row[index] === ',' && !quoted) {
+      fields.push(row.slice(start, index));
+      if (fields.length === limit) return fields;
+      start = index + 1;
+    }
+  }
+  fields.push(row.slice(start));
+  return fields;
+}
+
 /**
- * Parse an unquoted, headerless, comma-separated raster. Ignore one terminal line
- * ending. A blank row represents a missing cell in a one-column raster.
+ * Parse a headerless, comma-separated raster with quoted thousands allowed.
+ * Ignore one terminal line ending. A blank row is a missing cell in a one-column raster.
  */
 export function parseGrid(text) {
   if (typeof text !== 'string') throw new TypeError('Grid CSV must be text.');
@@ -63,17 +81,22 @@ export function parseGrid(text) {
   if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop();
   const height = rows.length;
   const widthRow = rows.find(row => row.trim() !== '') ?? rows[0];
-  const width = widthRow.split(',', MAX_DIMENSION + 1).length;
+  const width = splitCsvRow(widthRow, MAX_DIMENSION + 1).length;
   checkSize(width, height);
   const elevations = new Float64Array(width * height);
 
   for (let y = 0; y < height; y++) {
-    const fields = rows[y].split(',', width + 1);
-    const quoted = fields.findIndex(field => field.includes('"'));
+    const fields = splitCsvRow(rows[y], width + 1);
     const headerHint = y === 0 ? ' Remove the header row if present.' : '';
-    if (quoted !== -1) {
-      throw new RangeError('Row ' + (y + 1) + ', column ' + (quoted + 1) +
-        ' contains a quote. Use an unquoted elevation without a thousands separator.' + headerHint);
+    for (let x = 0; x < fields.length; x++) {
+      if (!fields[x].includes('"')) continue;
+      const field = fields[x].trim();
+      if (!QUOTED_THOUSANDS.test(field)) {
+        throw new RangeError('Invalid quoted elevation at row ' + (y + 1) + ', column ' + (x + 1) +
+          '. Use a decimal point, as in 0.125. For quoted thousands, start with 1 to 3 digits and no leading zero, ' +
+          'followed by groups of three digits, as in "1,250.5".' + headerHint);
+      }
+      fields[x] = field.slice(1, -1).replaceAll(',', '');
     }
     if (fields.length !== width) {
       const column = Math.min(fields.length, width) + 1;
@@ -81,7 +104,7 @@ export function parseGrid(text) {
       const problem = missing ? 'missing' : 'extra';
       const hint = missing
         ? 'Use an empty field or NA for each missing elevation.'
-        : 'Check the row widths and remove any thousands separators.';
+        : 'Check the row widths. Quote elevations that use a thousands separator.';
       throw new RangeError('Row ' + (y + 1) + ', column ' + column + ' is ' + problem +
         '. Expected ' + width + ' comma-separated cells. ' + hint);
     }
@@ -97,6 +120,10 @@ export function parseGrid(text) {
           '. Use a decimal number or NA for missing data.' + headerHint);
       }
       const value = Number(field);
+      if (value === 0 && /[1-9]/.test(field.split(/e/i, 1)[0])) {
+        throw new RangeError('Elevation at row ' + (y + 1) + ', column ' + (x + 1) +
+          ' is too small to represent. Change the elevation units and use the same units for water levels.');
+      }
       checkElevation(value, y + 1, x + 1);
       elevations[index] = value;
     }
