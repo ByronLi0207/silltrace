@@ -84,7 +84,7 @@ Use a self-contained GeoTIFF with embedded georeferencing for `--mask`. Apply an
 Run this from the root of a cloned repository. The synthetic DEM has two low inlets separated by a berm. [Example DEM](examples/two-inlets.tif)
 
 ```sh
-npx github:ByronLi0207/silltrace examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif
+node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif
 ```
 
 ```text
