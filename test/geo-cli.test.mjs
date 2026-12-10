@@ -11,6 +11,7 @@ const drainage = fileURLToPath(new URL('../examples/drainage-basin.tif', import.
 const twoInlets = fileURLToPath(new URL('../examples/two-inlets.tif', import.meta.url));
 const point = fileURLToPath(new URL('./fixtures/point-float32-deflate.tif', import.meta.url));
 const sherman = fileURLToPath(new URL('../data/source/sherman-island-3dep.tif', import.meta.url));
+const luling = fileURLToPath(new URL('../examples/luling.tif', import.meta.url));
 const run = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 
 function scratch(t) {
@@ -82,15 +83,49 @@ test('repeated grid sources are rejected before a GeoTIFF mask is written', (t) 
   assert.equal(existsSync(output), false);
 });
 
-test('a map-source summary reports counts at the requested level', () => {
+test('map summaries report the target state and grid counts at the requested level', () => {
   const args = [drainage, '--source-xy', '608451,5442099', '--target', '4,3'];
   const summary = run(...args, '--level', '1203');
   assert.equal(summary.status, 0, summary.stderr);
   assert.equal(summary.stdout, 'Connects at water level: 1204\n'
+    + 'Target (4, 3) at water level 1203: low but isolated\n'
     + 'At water level 1203: 6 cells connected, 10 low but isolated, 13 above the water, 1 missing elevation\n');
+  for (const [level, state] of [['1200', 'above the water'], ['1204', 'connected']]) {
+    const atLevel = run(...args, '--level', level);
+    assert.equal(atLevel.status, 0, atLevel.stderr);
+    assert.ok(atLevel.stdout.includes(`Target (4, 3) at water level ${level}: ${state}\n`), atLevel.stdout);
+  }
   const withoutLevel = run(...args);
   assert.equal(withoutLevel.status, 0, withoutLevel.stderr);
   assert.equal(withoutLevel.stdout, 'Connects at water level: 1204\n');
+});
+
+test('a map target selects the same Luling route as its cell indices', () => {
+  const byCell = run(luling, '--source', '10,10', '--target', '100,100', '--route');
+  assert.equal(byCell.status, 0, byCell.stderr);
+  assert.match(byCell.stdout.trimEnd().split('\n').at(-1), /^\d+,100,100,0\.8667469620704651,0,1,0$/);
+  const byMap = run(luling, '--source-xy', '3623773,507375',
+    '--target-xy', '"3,623,953","507,195"', '--route');
+  assert.equal(byMap.status, 0, byMap.stderr);
+  assert.equal(byMap.stdout, byCell.stdout);
+});
+
+test('a map target needs a valid GeoTIFF cell and a single target selector', () => {
+  for (const [args, diagnostic] of [
+    [['--target-xy', '608461,5442093'], /--target-xy maps to cell \(5, 3\).*no elevation/],
+    [['--target-xy', '608462,5442099'], /--target-xy.*outside the 6 x 5 grid/],
+    [['--target-xy', '608451,5442099', '--target', '0,0'], /choose one target option/],
+    [['--target-xy', '608451,5442099', '--level', '1203', '--mask'], /--target-xy.*cannot.*mask/],
+  ]) {
+    const { status, stdout, stderr } = run(drainage, '--source', '0,0', ...args);
+    assert.equal(status, 2, stdout || stderr);
+    assert.equal(stdout, '');
+    assert.match(stderr, diagnostic);
+  }
+  const csv = fileURLToPath(new URL('../data/sherman-island.csv', import.meta.url));
+  const { status, stderr } = run(csv, '--source', '0,0', '--target-xy', '608451,5442099');
+  assert.equal(status, 2, stderr);
+  assert.match(stderr, /--target-xy requires a georeferenced GeoTIFF DEM/);
 });
 
 test('map and grid source errors identify the same zero-based NoData cell', () => {

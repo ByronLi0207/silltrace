@@ -77,7 +77,9 @@ Check whether the target connects at a water level of 1203.
 node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --target 4,3 --level 1203
 ```
 
-Use `--source-xy 608451,5442099` in place of `--source 0,0` to select the same inlet in the DEM's CRS.
+Use `--source-xy 608451,5442099` in place of `--source 0,0` to select the same inlet in the DEM's CRS. Use `--target-xy 608459,5442093` in place of `--target 4,3` to select the same target. Give one selector for each endpoint. Check both points against the valid coverage in your GIS before running the command.
+
+With map coordinates and `--level`, the summary shows the target's state at that level and the counts for the full tile. Add `--details` for the target elevation, highest cell on the route, and the mapped column and row of each endpoint.
 
 ## Save a GeoTIFF mask
 

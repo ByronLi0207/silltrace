@@ -52,6 +52,7 @@ Run these from the repository root. The guide gives the setup for each task.
 | Find a route on a GeoTIFF | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --target 4,3 --level 1203` | [Find a route on a GeoTIFF](docs/usage.md#find-a-route-on-a-geotiff) |
 | Save a mask from two inlets | `node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif` | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) |
 | Convert a GeoTIFF to CSV | `uv run --script scripts/geotiff_to_csv.py examples/drainage-basin.tif drainage-basin.csv` | [Convert a GeoTIFF to CSV](docs/usage.md#convert-a-geotiff-to-csv) |
+| Check a low point on a lidar tile | `npx github:ByronLi0207/silltrace luling.tif --source-xy 3623773,507375 --target-xy 3623953,507195 --level 0.9` | [Luling lidar case](docs/case-luling.md) |
 
 ## Input format
 

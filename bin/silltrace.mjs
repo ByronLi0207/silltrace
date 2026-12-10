@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { parseGrid, solve, summarize, trace } from '../src/core.mjs';
+import { cellClass, parseGrid, solve, summarize, trace } from '../src/core.mjs';
 import { routeCsv } from '../src/export.mjs';
 import { geoTiffMask } from '../src/geotiff-mask.mjs';
 import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
@@ -12,7 +12,7 @@ process.stdout.on('error', (error) => {
 
 const usage = `Usage:
   silltrace GRID --source COL,ROW --target COL,ROW [options]
-  silltrace GRID.tif --source-xy X,Y --target COL,ROW [options]
+  silltrace GRID.tif --source-xy X,Y --target-xy X,Y [options]
   silltrace GRID.tif --source COL,ROW --level VALUE --mask [--neighbors 4|8]
   silltrace GRID.tif --source-xy X,Y --level VALUE --mask-tif FILE [options]
 
@@ -25,6 +25,7 @@ Options:
   --route            print the route as CSV instead of the summary
   --mask             print an ESRI ASCII grid of cells connected at --level
   --source-xy <X,Y>  map coordinates in the DEM CRS, repeatable, in place of --source
+  --target-xy <X,Y>  map coordinates in the DEM CRS, in place of --target
   --mask-tif <FILE>  write the connected mask at --level to a new GeoTIFF
   --details          show grid and cell counts for a GeoTIFF mask or map-coordinate summary
   --help             show this message
@@ -42,9 +43,9 @@ for (let index = 0; index < args.length && args[index] !== '--'; index++) {
   const next = args[index + 1];
   if (args[index] === '--level' && next?.startsWith('-') && Number.isFinite(Number(next))) {
     args.splice(index, 2, `--level=${next}`);
-  } else if (args[index] === '--source-xy') {
-    if (next === undefined || next.startsWith('--')) args[index] = '--source-xy=';
-    else if (next.startsWith('-')) args.splice(index, 2, `--source-xy=${next}`);
+  } else if (args[index] === '--source-xy' || args[index] === '--target-xy') {
+    if (next === undefined || next.startsWith('--')) args[index] += '=';
+    else if (next.startsWith('-')) args.splice(index, 2, `${args[index]}=${next}`);
   }
 }
 try {
@@ -59,6 +60,7 @@ try {
       route: { type: 'boolean', default: false },
       mask: { type: 'boolean', default: false },
       'source-xy': { type: 'string', multiple: true },
+      'target-xy': { type: 'string' },
       'mask-tif': { type: 'string' },
       details: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
@@ -86,19 +88,27 @@ for (const { kind, name, value } of tokens) {
 }
 const cellSource = values.source;
 const coordinates = values['source-xy'];
+const targetCoordinates = values['target-xy'];
 const outputTiff = values['mask-tif'];
 const tiffMask = outputTiff !== undefined;
 const mask = values.mask || tiffMask;
-const needsGeoreferencing = Boolean(coordinates) || tiffMask;
-if (positionals.length !== 1 || !(cellSource || coordinates) || (!mask && !values.target)) {
+const usesMapCoordinates = Boolean(coordinates) || targetCoordinates !== undefined;
+const needsGeoreferencing = usesMapCoordinates || tiffMask;
+if (positionals.length !== 1 || !(cellSource || coordinates)
+    || (!mask && !values.target && targetCoordinates === undefined)) {
   if (needsGeoreferencing) {
-    fail(`give one GeoTIFF, --source or --source-xy${mask ? '' : ', and --target'}`);
+    fail(`give one GeoTIFF, --source or --source-xy${mask ? '' : ', and --target or --target-xy'}`);
   }
   fail(values.mask ? 'give one GeoTIFF and --source' : 'give one grid file, --source and --target');
 }
 const geoTiff = /\.tiff?$/i.test(path);
 if (coordinates && cellSource !== undefined) fail('choose one source option (--source-xy or --source)');
 if (coordinates && !geoTiff) fail(`${path}: --source-xy requires a georeferenced GeoTIFF DEM.`);
+if (targetCoordinates !== undefined) {
+  if (values.target !== undefined) fail('choose one target option (--target-xy or --target)');
+  if (mask) fail('--target-xy cannot be combined with --mask or --mask-tif');
+  if (!geoTiff) fail(`${path}: --target-xy requires a georeferenced GeoTIFF DEM.`);
+}
 if (tiffMask && !geoTiff) fail(`${path}: --mask-tif requires a georeferenced GeoTIFF DEM.`);
 if (tiffMask && (values.mask || values.route)) fail('--mask-tif cannot be combined with --mask or --route');
 if (tiffMask && !outputTiff.trim()) fail('--mask-tif needs a path for the new GeoTIFF');
@@ -150,8 +160,7 @@ function cell(text, name) {
 }
 const at = (index) => `(${index % grid.width}, ${Math.floor(index / grid.width)})`;
 
-function mapSource(text, index) {
-  const location = `${path}: --source-xy #${index + 1}`;
+function mapCell(text, location) {
   const pair = text.trim();
   const quoteEnd = pair.startsWith('"') ? pair.indexOf('"', 1) : -1;
   const delimiter = pair.indexOf(',', quoteEnd + 1);
@@ -178,19 +187,23 @@ function mapSource(text, index) {
   if (!(column >= 0 && column < grid.width && row >= 0 && row < grid.height)) {
     fail(`${location} (${x}, ${y}) is outside the ${grid.width} x ${grid.height} grid. Choose X,Y inside the DEM in its CRS.`, false);
   }
-  const source = row * grid.width + column;
-  if (Number.isNaN(grid.elevations[source])) {
-    fail(`${location} maps to cell ${at(source)} (zero-based column, row) with no elevation (NoData). `
+  const index = row * grid.width + column;
+  if (Number.isNaN(grid.elevations[index])) {
+    fail(`${location} maps to cell ${at(index)} (zero-based column, row) with no elevation (NoData). `
       + 'Choose X,Y in a cell with an elevation.', false);
   }
-  return source;
+  return index;
 }
 
 const neighbors = Number(values.neighbors);
 if (neighbors !== 4 && neighbors !== 8) fail('--neighbors must be 4 or 8');
-const sources = coordinates ? coordinates.map(mapSource) : [cell(cellSource, 'source')];
+const sources = coordinates
+  ? coordinates.map((xy, index) => mapCell(xy, `${path}: --source-xy #${index + 1}`))
+  : [cell(cellSource, 'source')];
 const [source] = sources;
-const target = values.target ? cell(values.target, 'target') : null;
+let target = null;
+if (targetCoordinates !== undefined) target = mapCell(targetCoordinates, `${path}: --target-xy`);
+else if (values.target) target = cell(values.target, 'target');
 if (Number.isNaN(grid.elevations[source])) {
   fail(`${path}: source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
 }
@@ -207,6 +220,11 @@ try {
 }
 
 function printLevelCounts(result, level) {
+  if (usesMapCoordinates) {
+    const status = cellClass(grid.elevations[target], result.levels[target], level);
+    const label = { connected: 'connected', isolated: 'low but isolated', above: 'above the water' }[status];
+    console.log(`Target ${at(target)} at water level ${level}: ${label}`);
+  }
   const counts = summarize(result, level);
   console.log(`At water level ${level}: ${counts.connected} cells connected, `
     + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
@@ -242,9 +260,9 @@ if (tiffMask) {
       + 'Choose a --target in the same region of valid cells.', false);
   }
   process.stdout.write(routeCsv(grid, route));
-} else if (coordinates && !values.details) {
+} else if (usesMapCoordinates && !values.details) {
   console.log(route ? `Connects at water level: ${route.level}`
-    : 'The target cannot be reached from any source at any water level.');
+    : `The target cannot be reached from ${coordinates ? 'any source' : 'the source'} at any water level.`);
   if (level !== undefined) printLevelCounts(result, level);
 } else {
   if (!route) {
