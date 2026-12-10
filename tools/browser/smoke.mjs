@@ -217,6 +217,12 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
     const standalonePath = join(scratch, 'silltrace.html');
     await writeFile(standalonePath, new Uint8Array(await standalone.arrayBuffer()));
 
+    await scenario('the dataset provenance opens rendered Markdown on the hosted page', async (page) => {
+      await page.getByText('CSV format and data source', { exact: true }).click();
+      const provenance = page.getByRole('link', { name: 'Read the dataset provenance', exact: true });
+      assert.equal(await provenance.getAttribute('href'), 'https://github.com/ByronLi0207/silltrace/blob/main/data/README.md');
+    });
+
     await scenario('the spill action connects Twin Basin at equality', async (page) => {
       await expectText(page, '#cell-state', 'Low, but still isolated');
       await expectText(page, '#count-isolated', '2,714');
@@ -536,6 +542,14 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       assert.equal(results.suggestedFilename(), 'silltrace-sherman.csv');
       const [, ...rows] = (await readFile(await results.path(), 'utf8')).trimEnd().split('\n');
       assert.equal(rows.length, 24_000);
+
+      await page.getByText('CSV format and data source', { exact: true }).click();
+      const downloading = page.waitForEvent('download');
+      await page.getByRole('link', { name: 'Read the dataset provenance', exact: true }).click();
+      const provenance = await downloading;
+      assert.equal(provenance.suggestedFilename(), 'silltrace-data.txt');
+      assert.equal(await readFile(await provenance.path(), 'utf8'),
+        (await readFile(join(root, 'data', 'README.md'), 'utf8')).replaceAll('\r\n', '\n'));
     }, pathToFileURL(standalonePath).href);
 
     const denseGrid = Array.from({ length: 500 }, (_, row) => (

@@ -4,9 +4,7 @@
 
 Open it in a browser: https://byronli0207.github.io/silltrace/
 
-![The page with the example terrain at a water level of 5.8 m. A low basin on the right is hatched in orange because no route reaches it yet.](workbench.png)
-
-In the example terrain, the selected cell lies at −0.917 m. It stays dry at 5.8 m because the route crosses a ridge at 6.719 m. Choose **Set water to spill level** to see the basin connect.
+Choose **Set water to spill level** to connect the basin in the example terrain. The route crosses a ridge at 6.719 m, so the selected cell stays dry at 5.8 m.
 
 Choose **Import CSV** to open your own grid. The lowest cell is marked as a temporary source. Select the actual inlet and choose **Use selected cell as source** to replace it. **Edit sources** then lets you adjust the source cells. Export the cell connection levels or the selected route as CSV.
 
@@ -33,7 +31,16 @@ To save the cells along the route, run:
 node bin/silltrace.mjs data/sherman-island.csv --source 5,60 --target 150,60 --route > route.csv
 ```
 
-Open `route.csv` for zero-based column and row indices. To place them in GIS, use the original raster transform to find the cell centers. See [the worked example](../data/README.md#place-sherman-island-results-on-a-map).
+The route CSV header is `step,column,row,elevation,source,target,spill_point`. The full-grid mapping script in `data/README.md` expects the workbench's **Export CSV** output, which also has `connection_level`, `status`, and `water_level`.
+
+To place the route in GIS, use the original raster transform `(origin_x, column_x, row_x, origin_y, column_y, row_y)`. Set `u = column + 0.5` and `v = row + 0.5` using the zero-based indices. Compute each cell center as follows.
+
+```text
+x = origin_x + u * column_x + v * row_x
+y = origin_y + u * column_y + v * row_y
+```
+
+Assign the raster's CRS to the resulting points. See the [Sherman Island transform and CRS](../data/README.md#source-and-georeferencing).
 
 ## Save an ASCII mask
 
@@ -70,6 +77,8 @@ Check whether the target connects at a water level of 1203.
 node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --target 4,3 --level 1203
 ```
 
+Use `--source-xy 608451,5442099` in place of `--source 0,0` to select the same inlet in the DEM's CRS.
+
 ## Save a GeoTIFF mask
 
 Run this from the root of a cloned repository. The synthetic DEM has two low inlets separated by a berm. [Example DEM](../examples/two-inlets.tif)
@@ -86,7 +95,12 @@ Use `X,Y` in the DEM's CRS and repeat `--source-xy` for multiple inlets. `--mask
 Use a self-contained GeoTIFF with an embedded affine transform. Open `connected.tif` alongside the DEM in GIS. The mask keeps the DEM's transform and CRS tags.
 
 The output has one Float32 band. Connected cells are 1 and other valid cells are 0. Missing cells keep their NoData value unless it would match 0 or 1, in which case they use -9999. Untagged missing cells use NaN.
-Use `--details` to see the source cells and class counts. Choose a new path for each mask.
+
+Use `--details` to see the source cells and class counts. This example selects one inlet by column and row. Choose a new path for each mask.
+
+```sh
+node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-tif indexed.tif --details
+```
 
 ## Prepare an elevation CSV
 

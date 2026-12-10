@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -40,4 +41,20 @@ test('Sherman Island has the same masks and target thresholds as SciPy', () => {
       assert.equal(sha256(mask), maskSha256, context);
     }
   }
+});
+
+test('the route guide matches the CLI CSV and avoids the full-grid script', () => {
+  const guide = readFileSync(new URL('../docs/usage.md', import.meta.url), 'utf8');
+  const [, section] = guide.match(/^## Save the route as CSV\n([\s\S]*?)\n## /m) ?? [];
+  assert.ok(section, 'The route CSV section is missing.');
+  const [, command] = section.match(/^node (bin\/silltrace\.mjs .+ --route) > .+$/m) ?? [];
+  assert.ok(command, 'The route CSV command is missing.');
+  const { status, stdout, stderr } = spawnSync(process.execPath, command.split(' '), {
+    cwd: new URL('../', import.meta.url),
+    encoding: 'utf8',
+  });
+  assert.equal(status, 0, stderr);
+  assert.doesNotMatch(section, /#place-sherman-island-results-on-a-map\b/);
+  const [header] = stdout.split('\n');
+  assert.ok(section.includes(`\`${header}\``), `The route guide should list the CSV header: ${header}`);
 });

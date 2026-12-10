@@ -12,6 +12,7 @@ process.stdout.on('error', (error) => {
 
 const usage = `Usage:
   silltrace GRID --source COL,ROW --target COL,ROW [options]
+  silltrace GRID.tif --source-xy X,Y --target COL,ROW [options]
   silltrace GRID.tif --source COL,ROW --level VALUE --mask [--neighbors 4|8]
   silltrace GRID.tif --source-xy X,Y --level VALUE --mask-tif FILE [options]
 
@@ -51,7 +52,7 @@ try {
     args,
     allowPositionals: true,
     options: {
-      source: { type: 'string' }, target: { type: 'string' },
+      source: { type: 'string', multiple: true }, target: { type: 'string' },
       neighbors: { type: 'string', default: '4' },
       level: { type: 'string' },
       route: { type: 'boolean', default: false },
@@ -69,20 +70,26 @@ if (values.help) {
   console.log(usage);
   process.exit(0);
 }
+const [path] = positionals;
+const [cellSource] = values.source ?? [];
+if (values.source?.length > 1) {
+  const location = path === undefined ? '' : `${path}: `;
+  fail(`${location}--source #2 (${values.source[1]}) repeats --source. `
+    + 'Give one --source COL,ROW or repeat --source-xy X,Y with a georeferenced GeoTIFF.', false);
+}
 const coordinates = values['source-xy'];
 const outputTiff = values['mask-tif'];
 const tiffMask = outputTiff !== undefined;
 const mask = values.mask || tiffMask;
 const needsGeoreferencing = Boolean(coordinates) || tiffMask;
-if (positionals.length !== 1 || !(values.source || coordinates) || (!mask && !values.target)) {
+if (positionals.length !== 1 || !(cellSource || coordinates) || (!mask && !values.target)) {
   if (needsGeoreferencing) {
     fail(`give one GeoTIFF, --source or --source-xy${mask ? '' : ', and --target'}`);
   }
   fail(values.mask ? 'give one GeoTIFF and --source' : 'give one grid file, --source and --target');
 }
-const [path] = positionals;
 const geoTiff = /\.tiff?$/i.test(path);
-if (coordinates && values.source !== undefined) fail('choose one source option (--source-xy or --source)');
+if (coordinates && cellSource !== undefined) fail('choose one source option (--source-xy or --source)');
 if (coordinates && !geoTiff) fail(`${path}: --source-xy requires a georeferenced GeoTIFF DEM.`);
 if (tiffMask && !geoTiff) fail(`${path}: --mask-tif requires a georeferenced GeoTIFF DEM.`);
 if (tiffMask && (values.mask || values.route)) fail('--mask-tif cannot be combined with --mask or --route');
@@ -147,18 +154,19 @@ function mapSource(text, index) {
   }
   const source = row * grid.width + column;
   if (Number.isNaN(grid.elevations[source])) {
-    fail(`${location} maps to row ${row + 1}, column ${column + 1} with no elevation (NoData). Choose X,Y in a cell with an elevation.`, false);
+    fail(`${location} maps to cell ${at(source)} (zero-based column, row) with no elevation (NoData). `
+      + 'Choose X,Y in a cell with an elevation.', false);
   }
   return source;
 }
 
 const neighbors = Number(values.neighbors);
 if (neighbors !== 4 && neighbors !== 8) fail('--neighbors must be 4 or 8');
-const sources = coordinates ? coordinates.map(mapSource) : [cell(values.source, 'source')];
+const sources = coordinates ? coordinates.map(mapSource) : [cell(cellSource, 'source')];
 const [source] = sources;
 const target = values.target ? cell(values.target, 'target') : null;
 if (Number.isNaN(grid.elevations[source])) {
-  fail(`${tiffMask ? path + ': ' : ''}source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
+  fail(`${path}: source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
 }
 if (!mask && Number.isNaN(grid.elevations[target])) {
   fail(`${coordinates ? path + ': ' : ''}target cell ${at(target)} has no elevation. Choose a --target cell with an elevation.`, false);
@@ -170,6 +178,12 @@ try {
   if (!mask) route = trace(result, target);
 } catch (error) {
   fail(error.message);
+}
+
+function printLevelCounts(result, level) {
+  const counts = summarize(result, level);
+  console.log(`At water level ${level}: ${counts.connected} cells connected, `
+    + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
 }
 
 if (tiffMask) {
@@ -199,6 +213,7 @@ if (tiffMask) {
 } else if (coordinates && !values.details) {
   console.log(route ? `Connects at water level: ${route.level}`
     : 'The target cannot be reached from any source at any water level.');
+  if (level !== undefined) printLevelCounts(result, level);
 } else {
   if (!route) {
     const from = coordinates ? 'any source' : 'the source';
@@ -217,8 +232,6 @@ if (tiffMask) {
     const missing = grid.elevations.reduce((count, elevation) => count + Number(Number.isNaN(elevation)), 0);
     console.log(`Cells with missing elevation: ${missing}`);
   } else {
-    const counts = summarize(result, level);
-    console.log(`At water level ${level}: ${counts.connected} cells connected, `
-      + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
+    printLevelCounts(result, level);
   }
 }

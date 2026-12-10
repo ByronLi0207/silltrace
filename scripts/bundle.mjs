@@ -55,7 +55,7 @@ export function renderStandalone() {
   html = replaceRequired(html, '<link rel="stylesheet" href="./style.css">', '<style>\n' + read('style.css') + '</style>');
   html = replaceRequired(html, '<script type="module" src="./ui/app.mjs"></script>', offline);
   html = replaceRequired(html, 'class="wordmark" href="./"', 'class="wordmark" href="#title"');
-  return replaceRequired(html, 'href="./data/README.md"',
+  return replaceRequired(html, 'href="https://github.com/ByronLi0207/silltrace/blob/main/data/README.md"',
     'download="silltrace-data.txt" href="' + dataUrl('text/plain', read('data/README.md')) + '"');
 }
 

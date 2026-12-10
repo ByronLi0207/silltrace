@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../bin/silltrace.mjs', import.meta.url));
 const drainage = fileURLToPath(new URL('../examples/drainage-basin.tif', import.meta.url));
+const twoInlets = fileURLToPath(new URL('../examples/two-inlets.tif', import.meta.url));
 const point = fileURLToPath(new URL('./fixtures/point-float32-deflate.tif', import.meta.url));
 const sherman = fileURLToPath(new URL('../data/source/sherman-island-3dep.tif', import.meta.url));
 const run = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
@@ -69,6 +70,41 @@ function assertRegistration(input, output) {
     assert.equal(copied?.count, original?.count, `count of TIFF tag ${id}`);
   }
 }
+
+test('repeated grid sources are rejected before a GeoTIFF mask is written', (t) => {
+  const output = join(scratch(t), 'unwritten.tif');
+  const { status, stdout, stderr } = run(twoInlets, '--source', '0,2', '--source', '10,3',
+    '--level', '3.2', '--mask-tif', output, '--details');
+  assert.equal(status, 2, stdout || stderr);
+  assert.equal(stdout, '');
+  assert.ok(stderr.includes(twoInlets), stderr);
+  assert.match(stderr, /--source #2.*10,3.*repeat.*--source-xy/i);
+  assert.equal(existsSync(output), false);
+});
+
+test('a map-source summary reports counts at the requested level', () => {
+  const args = [drainage, '--source-xy', '608451,5442099', '--target', '4,3'];
+  const summary = run(...args, '--level', '1203');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.equal(summary.stdout, 'Connects at water level: 1204\n'
+    + 'At water level 1203: 6 cells connected, 10 low but isolated, 13 above the water, 1 missing elevation\n');
+  const withoutLevel = run(...args);
+  assert.equal(withoutLevel.status, 0, withoutLevel.stderr);
+  assert.equal(withoutLevel.stdout, 'Connects at water level: 1204\n');
+});
+
+test('map and grid source errors identify the same zero-based NoData cell', () => {
+  const byMap = run(drainage, '--source-xy', '608461,5442093', '--target', '4,3');
+  const byCell = run(drainage, '--source', '5,3', '--target', '4,3');
+  for (const { status, stdout, stderr } of [byMap, byCell]) {
+    assert.equal(status, 2, stderr);
+    assert.equal(stdout, '');
+    assert.match(stderr, /cell \(5, 3\).*no elevation/i);
+    assert.ok(stderr.includes(drainage), stderr);
+  }
+  assert.match(byMap.stderr, /zero-based column, row.*choose X,Y in a cell with an elevation/i);
+  assert.match(byCell.stderr, /choose a --source cell with an elevation/i);
+});
 
 test('two map sources flood both basins and the GeoTIFF keeps the DEM registration', (t) => {
   const output = join(scratch(t), 'connected.tif');
@@ -156,7 +192,7 @@ test('bad map coordinates identify the DEM and offending coordinate or raster ce
     ['608451, ', /\bY\b/i, /X,Y/i],
     ['608451,water', /\bY\b/i, /X,Y/i],
     ['608462,5442099', /outside/i, /inside/i],
-    ['608461,5442093', /row 4, column 6|column 6, row 4|\(5, 3\)/i, /choose|use|pick/i],
+    ['608461,5442093', /cell \(5, 3\) \(zero-based column, row\)/i, /choose|use|pick/i],
   ]) {
     const { status, stdout, stderr } = run(...args, '--source-xy', bad);
     assert.equal(status, 2, stderr);

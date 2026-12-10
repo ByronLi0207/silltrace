@@ -51,10 +51,7 @@ Run these from the repository root. The guide gives the setup for each task.
 | Save an ASCII mask | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --mask > connected.asc` | [Save an ASCII mask](docs/usage.md#save-an-ascii-mask) |
 | Find a route on a GeoTIFF | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --target 4,3 --level 1203` | [Find a route on a GeoTIFF](docs/usage.md#find-a-route-on-a-geotiff) |
 | Save a mask from two inlets | `node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif` | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) |
-| Show cell counts in a GeoTIFF mask | `node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-tif indexed.tif --details` | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) |
 | Convert a GeoTIFF to CSV | `uv run --script scripts/geotiff_to_csv.py examples/drainage-basin.tif drainage-basin.csv` | [Convert a GeoTIFF to CSV](docs/usage.md#convert-a-geotiff-to-csv) |
-| Read a route from JavaScript | `node reproduce.mjs` | [Read a route from JavaScript](docs/usage.md#read-a-route-from-javascript) |
-| Check the browser and offline page | `npm --prefix tools/browser ci && npm --prefix tools/browser test` | [Run the browser tests](docs/usage.md#run-the-browser-tests) |
 
 ## Input format
 
