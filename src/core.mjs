@@ -8,13 +8,13 @@ const QUOTED_THOUSANDS = /^"[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?"$/;
 const EDGE_STEPS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const ALL_STEPS = [...EDGE_STEPS, [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
-function checkSize(width, height) {
+function checkSize(width, height, maxCells = MAX_CELLS) {
   if (!Number.isInteger(width) || !Number.isInteger(height) ||
       width < 1 || height < 1 || width > MAX_DIMENSION || height > MAX_DIMENSION) {
     throw new RangeError('Grid dimensions must be integers between 1 and ' + MAX_DIMENSION + '.');
   }
-  if (width * height > MAX_CELLS) {
-    throw new RangeError('Grid cannot contain more than ' + MAX_CELLS + ' cells.');
+  if (width * height > maxCells) {
+    throw new RangeError('Grid cannot contain more than ' + maxCells + ' cells.');
   }
 }
 
@@ -26,8 +26,8 @@ function checkElevation(value, row, column) {
 }
 
 /** Create a row-major raster. NaN represents missing terrain. Treat elevations as read-only. */
-export function createGrid(width, height, elevations) {
-  checkSize(width, height);
+export function createGrid(width, height, elevations, maxCells = MAX_CELLS) {
+  checkSize(width, height, maxCells);
   const count = width * height;
   const supported = Array.isArray(elevations) || elevations instanceof Float32Array || elevations instanceof Float64Array;
   if (!supported || elevations.length !== count) {

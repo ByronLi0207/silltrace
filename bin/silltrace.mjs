@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, extname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { cellClass, parseGrid, solve, summarize, trace } from '../src/core.mjs';
 import { routeCsv } from '../src/export.mjs';
-import { geoTiffMask } from '../src/geotiff-mask.mjs';
+import { geoTiffMask, geoTiffThresholds } from '../src/geotiff-mask.mjs';
 import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
+import { routeGeoJson } from '../src/route-geojson.mjs';
+import { parseAssets, screeningReport } from '../src/screening.mjs';
 
 process.stdout.on('error', (error) => {
   if (error.code !== 'EPIPE') throw error;
@@ -15,6 +18,8 @@ const usage = `Usage:
   silltrace GRID.tif --source-xy X,Y --target-xy X,Y [options]
   silltrace GRID.tif --source COL,ROW --level VALUE --mask [--neighbors 4|8]
   silltrace GRID.tif --source-xy X,Y --level VALUE --mask-tif FILE [options]
+  silltrace GRID.tif --source-xy X,Y --threshold-tif FILE [options]
+  silltrace GRID.tif --source-xy X,Y --assets FILE --levels V1,V2 --report FILE [options]
 
 GRID is a headerless elevation CSV or a single-band GeoTIFF (.tif or .tiff).
 Columns and rows are counted from zero, starting at the top left.
@@ -27,6 +32,13 @@ Options:
   --source-xy <X,Y>  map coordinates in the DEM CRS, repeatable, in place of --source
   --target-xy <X,Y>  map coordinates in the DEM CRS, in place of --target
   --mask-tif <FILE>  write the connected mask at --level to a new GeoTIFF
+  --threshold-tif <FILE>  write the first connection level of each cell to a new GeoTIFF
+  --route-geojson <FILE>  write the route and highest cell in the GeoTIFF CRS
+  --assets <FILE>  read facility IDs and metre coordinates from a CSV
+  --levels <V1,V2>  screen facilities at these comma-separated water levels
+  --report <FILE>  write the facility report as .csv or .md
+  --elevation-unit <TEXT>  label the vertical unit, for example m or ft
+  --vertical-datum <TEXT>  label the elevation reference, for example "NAVD 88"
   --details          show grid and cell counts for a GeoTIFF mask or map-coordinate summary
   --help             show this message
 `;
@@ -43,6 +55,8 @@ for (let index = 0; index < args.length && args[index] !== '--'; index++) {
   const next = args[index + 1];
   if (args[index] === '--level' && next?.startsWith('-') && Number.isFinite(Number(next))) {
     args.splice(index, 2, `--level=${next}`);
+  } else if (args[index] === '--levels' && next?.startsWith('-') && !next.startsWith('--')) {
+    args.splice(index, 2, `--levels=${next}`);
   } else if (args[index] === '--source-xy' || args[index] === '--target-xy') {
     if (next === undefined || next.startsWith('--')) args[index] += '=';
     else if (next.startsWith('-')) args.splice(index, 2, `${args[index]}=${next}`);
@@ -62,6 +76,10 @@ try {
       'source-xy': { type: 'string', multiple: true },
       'target-xy': { type: 'string' },
       'mask-tif': { type: 'string' },
+      'threshold-tif': { type: 'string' },
+      'route-geojson': { type: 'string' },
+      assets: { type: 'string' }, levels: { type: 'string' }, report: { type: 'string' },
+      'elevation-unit': { type: 'string' }, 'vertical-datum': { type: 'string' },
       details: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
@@ -92,12 +110,19 @@ const targetCoordinates = values['target-xy'];
 const outputTiff = values['mask-tif'];
 const tiffMask = outputTiff !== undefined;
 const mask = values.mask || tiffMask;
+const thresholdTiff = values['threshold-tif'];
+const outputRoute = values['route-geojson'];
+const assetsPath = values.assets;
+const reportPath = values.report;
+const screening = assetsPath !== undefined || reportPath !== undefined;
+const noTarget = mask || thresholdTiff !== undefined || screening;
 const usesMapCoordinates = Boolean(coordinates) || targetCoordinates !== undefined;
-const needsGeoreferencing = usesMapCoordinates || tiffMask;
+const needsGeoreferencing = usesMapCoordinates || tiffMask || thresholdTiff !== undefined
+  || outputRoute !== undefined || screening;
 if (positionals.length !== 1 || !(cellSource || coordinates)
-    || (!mask && !values.target && targetCoordinates === undefined)) {
+    || (!noTarget && !values.target && targetCoordinates === undefined)) {
   if (needsGeoreferencing) {
-    fail(`give one GeoTIFF, --source or --source-xy${mask ? '' : ', and --target or --target-xy'}`);
+    fail(`give one GeoTIFF, --source or --source-xy${noTarget ? '' : ', and --target or --target-xy'}`);
   }
   fail(values.mask ? 'give one GeoTIFF and --source' : 'give one grid file, --source and --target');
 }
@@ -116,8 +141,60 @@ if (tiffMask && values.level === undefined) fail('--mask-tif requires --level');
 if (values.mask && !geoTiff) fail('--mask requires a GeoTIFF');
 if (values.mask && values.route) fail('--mask cannot be combined with --route');
 if (values.mask && values.level === undefined) fail('--mask requires --level');
+if (thresholdTiff !== undefined && (mask || values.route || outputRoute !== undefined
+    || values.target !== undefined || targetCoordinates !== undefined || values.level !== undefined)) {
+  fail('Use --threshold-tif with a source and without a target, --level, or another output option.');
+}
+if (outputRoute !== undefined && (mask || values.route || values.level !== undefined)) {
+  fail('Use --route-geojson with a source and target and without --level or another output option.');
+}
+for (const [option, output] of [['threshold-tif', thresholdTiff], ['route-geojson', outputRoute]]) {
+  if (output === undefined) continue;
+  if (!geoTiff) fail(`${path}: --${option} requires a georeferenced GeoTIFF DEM.`);
+  if (!output.trim()) fail(`--${option} needs a path for the new file.`);
+}
+const elevationUnit = values['elevation-unit']?.trim();
+const verticalDatum = values['vertical-datum']?.trim();
+for (const [option, label] of [['elevation-unit', elevationUnit], ['vertical-datum', verticalDatum]]) {
+  if (label !== undefined && (!label || /[\x00-\x1F\x7F]/.test(label))) {
+    fail(`--${option} must be nonempty text on one line.`);
+  }
+}
+const parameters = { dem: basename(path), elevationUnit, verticalDatum };
 const level = values.level === undefined ? undefined : Number(values.level);
 if (level !== undefined && (!values.level.trim() || !Number.isFinite(level))) fail('--level must be a number');
+if (!screening && values.levels !== undefined) fail('Use --levels with --assets and --report.');
+
+let reportFormat, reportLevels, assets;
+if (screening) {
+  if (!assetsPath?.trim() || !reportPath?.trim()) fail('Use --assets FILE with --report FILE.');
+  if (!geoTiff || !coordinates) fail(`${path}: --assets needs a GeoTIFF and --source-xy X,Y.`);
+  if (mask || thresholdTiff !== undefined || outputRoute !== undefined || values.route
+      || values.target !== undefined || targetCoordinates !== undefined) {
+    fail('Use --assets and --report without a target or another output option.');
+  }
+  reportFormat = extname(reportPath).slice(1).toLowerCase();
+  if (reportFormat !== 'csv' && reportFormat !== 'md') fail('--report needs a new .csv or .md file.');
+  if (!elevationUnit || !verticalDatum) fail('--assets requires --elevation-unit and --vertical-datum.');
+  if ((values.levels === undefined) === (level === undefined)) {
+    fail('Give one --level VALUE or --levels V1,V2 for --assets.');
+  }
+  if (values.levels === undefined) {
+    reportLevels = [level];
+  } else {
+    const fields = values.levels.split(',').map(field => field.trim());
+    reportLevels = fields.map(Number);
+    if (fields.some(field => !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(field))
+        || !reportLevels.every(Number.isFinite) || new Set(reportLevels).size !== reportLevels.length) {
+      fail('--levels needs distinct comma-separated numbers with decimal points, as in 3.5,4.');
+    }
+  }
+  try {
+    assets = parseAssets(readFileSync(assetsPath, 'utf8'), assetsPath);
+  } catch (error) {
+    fail(error.code ? `cannot read ${assetsPath}. Give a readable CSV file. ${error.message}` : error.message, false);
+  }
+}
 
 let grid, placement, georeferencing;
 try {
@@ -160,7 +237,7 @@ function cell(text, name) {
 }
 const at = (index) => `(${index % grid.width}, ${Math.floor(index / grid.width)})`;
 
-function mapCell(text, location) {
+function mapPoint(text, location) {
   const pair = text.trim();
   const quoteEnd = pair.startsWith('"') ? pair.indexOf('"', 1) : -1;
   const delimiter = pair.indexOf(',', quoteEnd + 1);
@@ -192,29 +269,30 @@ function mapCell(text, location) {
     fail(`${location} maps to cell ${at(index)} (zero-based column, row) with no elevation (NoData). `
       + 'Choose X,Y in a cell with an elevation.', false);
   }
-  return index;
+  return { index, xy: [x, y] };
 }
 
 const neighbors = Number(values.neighbors);
 if (neighbors !== 4 && neighbors !== 8) fail('--neighbors must be 4 or 8');
-const sources = coordinates
-  ? coordinates.map((xy, index) => mapCell(xy, `${path}: --source-xy #${index + 1}`))
+const sourcePoints = coordinates?.map((xy, index) => mapPoint(xy, `${path}: --source-xy #${index + 1}`));
+const sources = sourcePoints
+  ? sourcePoints.map(point => point.index)
   : [cell(cellSource, 'source')];
 const [source] = sources;
 let target = null;
-if (targetCoordinates !== undefined) target = mapCell(targetCoordinates, `${path}: --target-xy`);
+if (targetCoordinates !== undefined) target = mapPoint(targetCoordinates, `${path}: --target-xy`).index;
 else if (values.target) target = cell(values.target, 'target');
 if (Number.isNaN(grid.elevations[source])) {
   fail(`${path}: source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
 }
-if (!mask && Number.isNaN(grid.elevations[target])) {
+if (!noTarget && Number.isNaN(grid.elevations[target])) {
   fail(`${path}: target cell ${at(target)} has no elevation. Choose a --target cell with an elevation.`, false);
 }
 
 let result, route;
 try {
   result = solve(grid, sources, neighbors);
-  if (!mask) route = trace(result, target);
+  if (!noTarget) route = trace(result, target);
 } catch (error) {
   fail(error.message);
 }
@@ -230,19 +308,46 @@ function printLevelCounts(result, level) {
     + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
 }
 
-if (tiffMask) {
+function writeOutput(output, option, type, content, raster = false) {
   try {
-    for (const suffix of ['.aux.xml', '.msk']) {
-      const sidecar = outputTiff + suffix;
-      if (lstatSync(sidecar, { throwIfNoEntry: false })) {
-        fail(`${outputTiff}: sidecar ${sidecar} already exists. Choose a new --mask-tif path.`, false);
+    if (raster) {
+      for (const suffix of ['.aux.xml', '.msk']) {
+        const sidecar = output + suffix;
+        if (lstatSync(sidecar, { throwIfNoEntry: false })) {
+          fail(`${output}: sidecar ${sidecar} already exists. Choose a new --${option} path.`, false);
+        }
       }
     }
-    writeFileSync(outputTiff, geoTiffMask(result, level, georeferencing), { flag: 'wx' });
+    writeFileSync(output, content(), { flag: 'wx' });
   } catch (error) {
-    fail(error.code === 'EEXIST' ? `${outputTiff} already exists. Choose a new --mask-tif path.`
-      : `${outputTiff}: could not write the GeoTIFF. ${error.message}`, false);
+    fail(error.code === 'EEXIST' ? `${output} already exists. Choose a new --${option} path.`
+      : `${output}: could not write the ${type}. ${error.message}`, false);
   }
+}
+
+if (screening) {
+  let report;
+  try {
+    report = screeningReport(assets, result, georeferencing, {
+      ...parameters, demPath: path, levels: reportLevels, format: reportFormat,
+      sourceCoordinates: sourcePoints.map(point => point.xy),
+    });
+  } catch (error) {
+    fail(error.message, false);
+  }
+  writeOutput(reportPath, 'report', 'report', () => report.text);
+  const count = `${assets.length} ${assets.length === 1 ? 'asset' : 'assets'}`;
+  const summary = reportLevels.map((water, index) =>
+    `At ${water} ${elevationUnit}: ${report.counts[index].connected} connected.`).join(' ');
+  console.log(`${count} screened. ${summary} Wrote ${reportPath}.`);
+} else if (thresholdTiff !== undefined) {
+  writeOutput(thresholdTiff, 'threshold-tif', 'GeoTIFF',
+    () => geoTiffThresholds(result, georeferencing, parameters), true);
+  const count = result.levels.reduce((total, value) => total + Number(Number.isFinite(value)), 0);
+  console.log(`First connection levels for ${count} of ${result.levels.length} cells. Wrote ${thresholdTiff}.`);
+} else if (tiffMask) {
+  writeOutput(outputTiff, 'mask-tif', 'GeoTIFF', () => geoTiffMask(result, level, georeferencing,
+    elevationUnit === undefined && verticalDatum === undefined ? undefined : parameters), true);
   const counts = summarize(result, level);
   const cells = counts.connected === 1 ? 'cell' : 'cells';
   console.log(`${counts.connected} ${cells} connected at water level ${level}. Wrote ${outputTiff}.`);
@@ -253,13 +358,18 @@ if (tiffMask) {
   }
 } else if (values.mask) {
   process.stdout.write(asciiMask(result, level, placement));
-} else if (values.route) {
+} else if (values.route || outputRoute !== undefined) {
   if (!route) {
     const from = coordinates ? 'any source' : `source cell ${at(source)}`;
     fail(`target cell ${at(target)} cannot be reached from ${from}. `
       + 'Choose a --target in the same region of valid cells.', false);
   }
-  process.stdout.write(routeCsv(grid, route));
+  if (outputRoute === undefined) {
+    process.stdout.write(routeCsv(grid, route));
+  } else {
+    writeOutput(outputRoute, 'route-geojson', 'GeoJSON', () => routeGeoJson(result, route, georeferencing, parameters));
+    console.log(`Connects at water level ${route.level}${elevationUnit ? ' ' + elevationUnit : ''}. Wrote ${outputRoute}.`);
+  }
 } else if (usesMapCoordinates && !values.details) {
   console.log(route ? `Connects at water level: ${route.level}`
     : `The target cannot be reached from ${coordinates ? 'any source' : 'the source'} at any water level.`);

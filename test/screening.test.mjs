@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseGrid, solve } from '../src/core.mjs';
+import { readGeoTiff } from '../src/geotiff.mjs';
+import { parseAssets, screeningReport } from '../src/screening.mjs';
+
+const header = 'asset_id,easting_m,northing_m';
+
+test('asset CSV accepts export headers, quoted thousands, blank rows and dates', () => {
+  const assets = parseAssets('\uFEFF\r\n Asset ID , ASSET_TYPE , Easting (m) , NORTHING_m , Inspection Date\r\n'
+    + '001,"Culvert, east", "1,250.5", "4,250,000",2026-12-10\r\n\r\n'
+    + 'ST-002,"Pond ""B""\r\nplatform",1251,4250001,12/10/2026\r\n', 'assets.csv');
+  assert.deepEqual(assets, [
+    { id: '001', x: 1250.5, y: 4250000, type: 'Culvert, east', date: '2026-12-10' },
+    { id: 'ST-002', x: 1251, y: 4250001, type: 'Pond "B"\r\nplatform', date: '12/10/2026' },
+  ]);
+});
+
+test('asset CSV errors locate the field and say how to repair it', () => {
+  const badInputs = [
+    ['asset_id,easting_m\nST-1,1250', /line 1, column 3.*add.*northing_m/i],
+    [`${header},Asset ID\nST-1,1250,4200,ST-2`, /line 1, column 4.*appears twice/i],
+    [`${header}\n\nST-1,"1,25",4200`, /line 3, column 2 \(easting_m\).*"1,250.5"/i],
+    [`${header}\nST-1,1250,4200,0`, /line 2, column 4.*quote.*thousands/i],
+    [`${header}\nST-1,1250`, /line 2, column 3.*add/i],
+    [`${header}\nST-1,"1250,4200`, /line 2, column 2.*double quotes/i],
+    [`${header}\n,1250,4200`, /line 2, column 1 \(asset_id\).*enter/i],
+    [`${header}\nST-1,1250,4200\nST-1,1251,4201`, /line 3, column 1 \(asset_id\).*unique/i],
+    [`${header}\n=ST-1,1250,4200`, /line 2, column 1 \(asset_id\).*letter or digit/i],
+    [`${header}\n`, /line 2, column 1.*add.*asset/i],
+  ];
+  for (const [text, expected] of badInputs) {
+    assert.throws(() => parseAssets(text, 'assets.csv'), (error) => {
+      assert.match(error.message, /^assets\.csv: /);
+      assert.match(error.message, expected);
+      return true;
+    });
+  }
+});
+
+test('screening reports sources, units and hand-checked asset thresholds', () => {
+  const grid = parseGrid('1,6,2,NA\n2,5,2,NA\n3,4,3,8');
+  const result = solve(grid, [0]);
+  const georeferencing = { transform: [0, 1, 0, 3, 0, -1], pixelOffset: 0, tags: [] };
+  const assets = parseAssets(`${header}\n001,2.5,2.5\nS-2,3.5,2.5\nS-3,4.5,2.5\nS-4,3.5,0.5`, 'assets.csv');
+  const { text, counts } = screeningReport(assets, result, georeferencing, {
+    levels: [3, 4], sourceCoordinates: [[0.5, 2.5]],
+    elevationUnit: 'm', verticalDatum: 'NAVD 88', dem: 'terrain.tif', format: 'csv',
+  });
+  // Every route going east must cross the middle ridge, whose lowest cell is 4 m.
+  // Going around on the bottom row attains that level for asset 001.
+  assert.match(text, /^\uFEFFAsset ID,Asset type,Survey date,Easting \(m\),Northing \(m\),Ground elevation,First connected at,Water level,Status,Elevation unit,Vertical datum,Neighbors,Source coordinates \(m\),Coordinate system,DEM\r\n/);
+  assert.ok(text.includes('001,,,2.5,2.5,2,4,3,Low but isolated,m,NAVD 88,4,"0.5,2.5",See DEM,terrain.tif\r\n'));
+  assert.ok(text.includes('001,,,2.5,2.5,2,4,4,Connected,m,NAVD 88,4,'));
+  assert.ok(text.includes('S-2,,,3.5,2.5,,,4,Missing elevation,'));
+  assert.ok(text.includes('S-3,,,4.5,2.5,,,4,Outside the DEM,'));
+  assert.ok(text.includes('S-4,,,3.5,0.5,8,8,4,Above the water,'));
+  assert.equal(text.trimEnd().split('\r\n').length, 9);
+  assert.deepEqual(counts, [
+    { connected: 0, isolated: 1, above: 1, missing: 1, outside: 1 },
+    { connected: 1, isolated: 0, above: 1, missing: 1, outside: 1 },
+  ]);
+});
+
+test('screening CSV preserves text, records all inlets and shields formula-like attributes', () => {
+  const grid = parseGrid('0,2,0');
+  const georeferencing = { transform: [0, 1, 0, 1, 0, -1], pixelOffset: 0, tags: [] };
+  const assets = parseAssets(`${header},asset_type,survey_date\n000018,1.5,0.5,"+Gate, west",2026-12-10`, 'assets.csv');
+  const { text } = screeningReport(assets, solve(grid, [0, 2]), georeferencing, {
+    levels: [2], sourceCoordinates: [[0.5, 0.5], [2.5, 0.5]],
+    elevationUnit: 'm', verticalDatum: 'Local', dem: 'terrain.tif', format: 'csv',
+  });
+  assert.ok(text.includes(`000018,"'+Gate, west",2026-12-10,1.5,0.5,2,2,2,Connected,m,Local,4,"0.5,0.5 / 2.5,0.5"`));
+});
+
+test('screening supports Markdown tables and includes the projected CRS', () => {
+  const dem = 'examples/drainage-basin.tif';
+  const { grid, georeferencing } = readGeoTiff(dem, false, true);
+  const assets = parseAssets(`${header},asset_type\nST-1,608451,5442099,"Gate | <east>"`, 'assets.csv');
+  const { text } = screeningReport(assets, solve(grid, [0]), georeferencing, {
+    levels: [1203], sourceCoordinates: [[608451, 5442099]],
+    elevationUnit: 'm', verticalDatum: 'Local', dem, format: 'md',
+  });
+  assert.match(text, /^\| Asset ID \| Asset type \| Survey date \|/);
+  assert.match(text, /\| ST-1 \| Gate \\\| &lt;east&gt; \|/);
+  assert.match(text, /\| EPSG:26910 \| examples\/drainage-basin\.tif \|/);
+});
+
+test('a feet-based DEM cannot be joined to metre coordinates', () => {
+  const dem = 'examples/luling.tif';
+  const { georeferencing } = readGeoTiff(dem, false, true);
+  assert.throws(() => screeningReport([], null, georeferencing, { dem }),
+    /luling\.tif.*coordinates in metres.*reproject/i);
+});
+
+test('geographic and unsupported horizontal units cannot be joined to metre coordinates', () => {
+  const descriptors = [
+    [1, 1, 0, 1, 1024, 0, 1, 2],
+    [1, 1, 0, 2, 1024, 0, 1, 1, 3076, 0, 1, 9005],
+  ];
+  for (const keys of descriptors) {
+    const bytes = Buffer.alloc(2 * keys.length);
+    keys.forEach((word, index) => bytes.writeUInt16LE(word, 2 * index));
+    const georeferencing = { littleEndian: true, tags: [{ id: 34735, bytes }] };
+    assert.throws(() => screeningReport([], null, georeferencing, { dem: 'terrain.tif', demPath: 'input/terrain.tif' }),
+      /input\/terrain\.tif.*coordinates in metres.*reproject/i);
+  }
+});

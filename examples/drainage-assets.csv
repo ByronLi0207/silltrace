@@ -1,0 +1,6 @@
+asset_id,asset_type,easting_m,northing_m,survey_date
+DEMO-01,Road low point,608453,5442099,2026-12-01
+DEMO-02,Culvert inlet,"608,459","5,442,093",12/1/2026
+
+DEMO-03,Pump platform,608455,5442099,2026-12-02
+DEMO-04,Culvert outlet,608461,5442093,2026-12-03

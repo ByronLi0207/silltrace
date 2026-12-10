@@ -4,8 +4,9 @@ import { float32NoDataMatches } from './geotiff.mjs';
 const STRIP_OFFSET = 273;
 const NO_DATA = 42113;
 
-export function geoTiffMask(result, level, { littleEndian, tags, noData }) {
-  const { grid: { width, height, elevations }, levels } = result;
+export function geoTiffMask(result, level, georeferencing, parameters) {
+  const { grid: { elevations }, levels } = result;
+  const { noData } = georeferencing;
   let missing = Math.fround(Number(noData?.replace(/^([+-]?)inf(?:inity)?$/i, '$1Infinity')));
   let replacementTag;
   // A source sentinel that aliases a mask class in GIS needs a distinct value.
@@ -16,12 +17,41 @@ export function geoTiffMask(result, level, { littleEndian, tags, noData }) {
     replacementTag = 'nan';
   }
 
-  const samples = Buffer.alloc(elevations.length * 4);
-  const sampleData = new DataView(samples.buffer, samples.byteOffset, samples.length);
-  for (let index = 0; index < elevations.length; index++) {
+  return encodeGeoTiff(result.grid, georeferencing, index => {
     const status = cellClass(elevations[index], levels[index], level);
-    const value = status === 'missing' ? missing : Number(status === 'connected');
-    sampleData.setFloat32(index * 4, value, littleEndian);
+    return status === 'missing' ? missing : Number(status === 'connected');
+  }, replacementTag, parameters && rasterMetadata(result, parameters, level));
+}
+
+export function geoTiffThresholds(result, georeferencing, parameters) {
+  return encodeGeoTiff(result.grid, georeferencing, index => {
+    const level = result.levels[index];
+    return Number.isFinite(level) ? level : NaN;
+  }, 'nan', rasterMetadata(result, parameters));
+}
+
+function rasterMetadata({ grid: { width }, sources, neighbors }, { dem, elevationUnit, verticalDatum }, level) {
+  const escapeXml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const unit = elevationUnit === undefined ? '' : level === undefined
+    ? `<Item name="UNITTYPE" sample="0" role="unittype">${escapeXml(elevationUnit)}</Item>`
+    : `<Item name="ELEVATION_UNIT">${escapeXml(elevationUnit)}</Item>`;
+  const items = {
+    DEM: dem,
+    SOURCE_CELLS: sources.map(index => `${index % width},${Math.floor(index / width)}`).join('; '),
+    NEIGHBORS: neighbors,
+    VERTICAL_DATUM: verticalDatum,
+    WATER_LEVEL: level,
+  };
+  const metadata = Object.entries(items).filter(([, value]) => value !== undefined)
+    .map(([name, value]) => `<Item name="${name}">${escapeXml(value)}</Item>`).join('');
+  return `<GDALMetadata>${unit}${metadata}</GDALMetadata>`;
+}
+
+function encodeGeoTiff({ width, height }, { littleEndian, tags }, sampleAt, replacementTag, metadata) {
+  const samples = Buffer.alloc(width * height * 4);
+  const sampleData = new DataView(samples.buffer, samples.byteOffset, samples.length);
+  for (let index = 0; index < width * height; index++) {
+    sampleData.setFloat32(index * 4, sampleAt(index), littleEndian);
   }
 
   // Write one uncompressed strip in the source byte order so the original
@@ -32,9 +62,10 @@ export function geoTiffMask(result, level, { littleEndian, tags, noData }) {
     [284, 3, 1], [339, 3, 3],
   ].map(([id, type, value]) => ({ id, type, count: 1, value }));
   entries.push(...tags.filter(tag => replacementTag === undefined || tag.id !== NO_DATA));
-  if (replacementTag !== undefined) {
-    const bytes = Buffer.from(replacementTag + '\0', 'ascii');
-    entries.push({ id: NO_DATA, type: 2, count: bytes.length, bytes });
+  for (const [id, text] of [[NO_DATA, replacementTag], [42112, metadata]]) {
+    if (text === undefined) continue;
+    const bytes = Buffer.from(text + '\0', 'utf8');
+    entries.push({ id, type: 2, count: bytes.length, bytes });
   }
   entries.sort((first, second) => first.id - second.id);
 

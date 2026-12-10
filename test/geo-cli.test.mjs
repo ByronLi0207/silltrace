@@ -59,11 +59,13 @@ function readMask(path) {
   )));
 }
 
-function assertRegistration(input, output) {
+function assertRegistration(input, output, preserveNoData = true) {
   const source = tiff(input);
   const mask = tiff(output);
   assert.equal(mask.little, source.little);
-  for (const id of [33550, 33922, 34264, 34735, 34736, 34737, 42113]) {
+  const registration = [33550, 33922, 34264, 34735, 34736, 34737];
+  if (preserveNoData) registration.push(42113);
+  for (const id of registration) {
     const original = source.tags.get(id);
     const copied = mask.tags.get(id);
     assert.deepEqual(copied?.payload, original?.payload, `raw TIFF tag ${id}`);
@@ -71,6 +73,124 @@ function assertRegistration(input, output) {
     assert.equal(copied?.count, original?.count, `count of TIFF tag ${id}`);
   }
 }
+
+test('a 700 by 700 DEM preserves its cells, berm, and registration in both GeoTIFF outputs', (t) => {
+  const directory = scratch(t);
+  const input = join(directory, 'work-area.tif');
+  const thresholds = join(directory, 'first-connected.tif');
+  const mask = join(directory, 'connected.tif');
+  const { bytes, tags } = tiff(drainage);
+  const side = 700;
+  // Replace the fixture's compressed strips with one Float32 strip at the same affine transform.
+  const samples = Buffer.alloc(side * side * 4);
+  for (const [id, value] of [[256, side], [257, side], [258, 32], [259, 1],
+    [273, bytes.length], [278, side], [279, samples.length], [317, 1], [339, 3]]) {
+    const { entry } = tags.get(id);
+    bytes.writeUInt16LE(4, entry + 2);
+    bytes.writeUInt32LE(1, entry + 4);
+    bytes.writeUInt32LE(value, entry + 8);
+  }
+  for (let row = 0; row < side; row++) {
+    for (let column = 0; column < side; column++) {
+      const elevation = column < 350 ? 2 : column > 350 ? 3 : row === 560 ? 3.75 : 5;
+      samples.writeFloatLE(elevation, 4 * (row * side + column));
+    }
+  }
+  // Isolate the upper-right cell behind two NoData cells.
+  for (const index of [698, side + 699]) samples.writeFloatLE(-32768, 4 * index);
+  writeFileSync(input, Buffer.concat([bytes, samples]));
+
+  const args = [input, '--source-xy', '608451,5442099', '--elevation-unit', 'm', '--vertical-datum', 'NAVD 88'];
+  const gridRun = run(...args, '--threshold-tif', thresholds);
+  assert.equal(gridRun.status, 0, gridRun.stderr);
+  assert.match(gridRun.stdout, /^First connection levels for 489997 of 490000 cells\. Wrote /);
+  assertRegistration(input, thresholds, false);
+  const thresholdTags = tiff(thresholds).tags;
+  assert.equal(thresholdTags.get(42113).payload.toString('ascii'), 'nan\0');
+  assert.match(thresholdTags.get(42112).payload.toString('utf8'), /UNITTYPE.*>m<.*NAVD 88/s);
+  const levels = readMask(thresholds);
+  assert.equal(levels.length, side);
+  assert.equal(levels[0].length, side);
+  // Every route from left to right crosses the berm. Only row 560 allows crossing at 3.75.
+  assert.equal(levels[0][349], 2);
+  assert.equal(levels[0][350], 5);
+  assert.equal(levels[0][351], 3.75);
+  assert.equal(levels[560][350], 3.75);
+  assert.equal(levels[0][698], NaN);
+  assert.equal(levels[0][699], NaN);
+
+  const maskRun = run(...args, '--level', '3.5', '--mask-tif', mask);
+  assert.equal(maskRun.status, 0, maskRun.stderr);
+  assert.match(maskRun.stdout, /^245000 cells connected at water level 3\.5\. Wrote /);
+  assertRegistration(input, mask);
+  assert.match(tiff(mask).tags.get(42112).payload.toString('utf8'), /WATER_LEVEL.*3\.5/);
+  assert.deepEqual(readMask(mask)[560], [...Array(350).fill(1), ...Array(350).fill(0)]);
+});
+
+test('the CLI screens the same asset at each water level and writes CSV or Markdown', (t) => {
+  const directory = scratch(t);
+  const assets = join(directory, 'assets.csv');
+  const csv = join(directory, 'screening.csv');
+  const markdown = join(directory, 'screening.md');
+  writeFileSync(assets, 'Asset ID,Asset Type,Survey Date,Easting (m),Northing (m)\n\n'
+    + 'ST-007,Culvert inlet,2026-12-01,"608,459","5,442,093"\n');
+  const args = [drainage, '--source-xy', '608451,5442099', '--assets', assets,
+    '--elevation-unit', 'm', '--vertical-datum', 'NAVD 88'];
+  const csvRun = run(...args, '--levels', '1203,1204', '--report', csv);
+  assert.equal(csvRun.status, 0, csvRun.stderr);
+  assert.equal(csvRun.stdout, '1 asset screened. At 1203 m: 0 connected. At 1204 m: 1 connected. '
+    + `Wrote ${csv}.\n`);
+  const csvText = readFileSync(csv, 'utf8');
+  assert.match(csvText, /^\uFEFFAsset ID,Asset type,Survey date,Easting \(m\),Northing \(m\),Ground elevation,First connected at,Water level,Status,/);
+  // The target at column 4, row 3 is 1201, across a berm with its lowest crossing at 1204.
+  assert.match(csvText, /ST-007,Culvert inlet,2026-12-01,608459,5442093,1201,1204,1203,Low but isolated,m,NAVD 88,4,"608451,5442099",EPSG:26910,drainage-basin.tif/);
+  assert.match(csvText, /ST-007,.*1204,1204,Connected/);
+
+  const mdRun = run(...args, '--level', '1203', '--report', markdown);
+  assert.equal(mdRun.status, 0, mdRun.stderr);
+  assert.match(readFileSync(markdown, 'utf8'), /\| ST-007 \|.*\| Low but isolated \|/);
+  const retry = run(...args, '--level', '1204', '--report', csv);
+  assert.equal(retry.status, 2);
+  assert.match(retry.stderr, /already exists.*--report/);
+  assert.equal(readFileSync(csv, 'utf8'), csvText);
+});
+
+test('new CLI file modes reject conflicting options and report invalid asset fields before writing', (t) => {
+  const directory = scratch(t);
+  const assets = join(directory, 'bad-assets.csv');
+  const output = join(directory, 'unwritten.csv');
+  writeFileSync(assets, 'asset_id,easting_m,northing_m\nST-007,"608,45",5442093\n');
+  const args = [drainage, '--source-xy', '608451,5442099'];
+  for (const [options, diagnostic] of [
+    [['--threshold-tif', output, '--level', '1203'], /--threshold-tif.*without.*--level/],
+    [['--route-geojson', output, '--target', '4,3', '--route'], /--route-geojson.*without.*another output/],
+    [['--assets', assets], /--assets.*--report/],
+    [['--assets', assets, '--report', output, '--level', '1203'], /--elevation-unit.*--vertical-datum/],
+    [['--assets', assets, '--report', output, '--levels', '1203,,1204',
+      '--elevation-unit', 'm', '--vertical-datum', 'NAVD 88'], /--levels.*comma-separated/],
+    [['--assets', assets, '--report', output, '--level', '1203',
+      '--elevation-unit', 'm', '--vertical-datum', 'NAVD 88'], /bad-assets\.csv: line 2, column 2.*easting_m.*1,250/],
+  ]) {
+    const { status, stdout, stderr } = run(...args, ...options);
+    assert.equal(status, 2, stdout || stderr);
+    assert.equal(stdout, '');
+    assert.match(stderr, diagnostic);
+    assert.equal(existsSync(output), false);
+  }
+});
+
+test('the CLI writes a GIS route and its highest point from map coordinates', (t) => {
+  const output = join(scratch(t), 'route.geojson');
+  const { status, stdout, stderr } = run(drainage, '--source-xy', '608451,5442099',
+    '--target-xy', '608459,5442093', '--route-geojson', output, '--elevation-unit', 'm');
+  assert.equal(status, 0, stderr);
+  assert.equal(stdout, `Connects at water level 1204 m. Wrote ${output}.\n`);
+  const { crs, features: [route, highest] } = JSON.parse(readFileSync(output, 'utf8'));
+  assert.equal(crs.properties.name, 'urn:ogc:def:crs:EPSG::26910');
+  assert.deepEqual(route.geometry.coordinates[0], [608451, 5442099]);
+  assert.deepEqual(route.geometry.coordinates.at(-1), [608459, 5442093]);
+  assert.deepEqual(highest.geometry, { type: 'Point', coordinates: [608455, 5442095] });
+});
 
 test('repeated grid sources are rejected before a GeoTIFF mask is written', (t) => {
   const output = join(scratch(t), 'unwritten.tif');

@@ -51,6 +51,7 @@ Run these from the repository root. The guide gives the setup for each task.
 | Save an ASCII mask | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --mask > connected.asc` | [Save an ASCII mask](docs/usage.md#save-an-ascii-mask) |
 | Find a route on a GeoTIFF | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --target 4,3 --level 1203` | [Find a route on a GeoTIFF](docs/usage.md#find-a-route-on-a-geotiff) |
 | Save a mask from two inlets | `node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --source-xy 608502.5,5442082.5 --level 3.2 --mask-tif connected.tif` | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) |
+| Save first connection levels on the original grid | `npx github:ByronLi0207/silltrace dem.tif --source-xy 608451,5442099 --threshold-tif first-connected.tif` | [Screen a work area](docs/usage.md#screen-a-work-area) |
 | Convert a GeoTIFF to CSV | `uv run --script scripts/geotiff_to_csv.py examples/drainage-basin.tif drainage-basin.csv` | [Convert a GeoTIFF to CSV](docs/usage.md#convert-a-geotiff-to-csv) |
 | Check a low point on a lidar tile | `npx github:ByronLi0207/silltrace luling.tif --source-xy 3623773,507375 --target-xy 3623953,507195 --level 0.9` | [Luling lidar case](docs/case-luling.md) |
 
@@ -68,7 +69,7 @@ Run these from the repository root. The guide gives the setup for each task.
 - Match the water level and DEM elevation units and vertical reference.
 - A crop can cut off a route that would go around its edge.
 - Missing cells block water. A target with no elevation exits with status `2` for both the summary and `--route`.
-- CSVs can be up to 8 MiB and GeoTIFFs up to 16 MiB. The grid limit is 250,000 cells and 1,000 cells per side.
+- Both formats allow up to 1,000 cells per side. CSVs can be up to 8 MiB and 250,000 cells. GeoTIFFs can be up to 16 MiB and 1,000,000 cells.
 
 ## Tests
 

@@ -65,7 +65,7 @@ NODATA_VALUE -9999
 ```
 
 Append `> connected.asc` to save the mask. Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData.
-Use a single-band classic GeoTIFF up to 16 MiB and 250,000 cells, with at most 1,000 cells per side. It accepts Float32 and signed Int16 samples, uncompressed or Deflate. For `--mask`, use a north-up raster with square cells. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
+Use a single-band classic GeoTIFF up to 16 MiB and 1,000 cells per side. It accepts Float32 and signed Int16 samples, uncompressed or Deflate. For `--mask`, use a north-up raster with square cells. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
 
 Use a self-contained GeoTIFF with embedded georeferencing for `--mask`. Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
 
@@ -80,6 +80,18 @@ node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --target 4,3 --l
 Use `--source-xy 608451,5442099` in place of `--source 0,0` to select the same inlet in the DEM's CRS. Use `--target-xy 608459,5442093` in place of `--target 4,3` to select the same target. Give one selector for each endpoint. Check both points against the valid coverage in your GIS before running the command.
 
 With map coordinates and `--level`, the summary shows the target's state at that level and the counts for the full tile. Add `--details` for the target elevation, highest cell on the route, and the mapped column and row of each endpoint.
+
+Save the route and highest cell for QGIS from the same synthetic terrain.
+
+```sh
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --target-xy 608459,5442093 --elevation-unit m --vertical-datum 'Example datum' --route-geojson route.geojson
+```
+
+```text
+Connects at water level 1204 m. Wrote route.geojson.
+```
+
+The file contains the route through cell centers and a point at the highest cell. Open both geometry types in QGIS. The DEM needs an embedded horizontal EPSG code. For a projected DEM, the file uses a GeoJSON 2008 CRS tag so coordinates stay in the DEM's CRS.
 
 ## Save a GeoTIFF mask
 
@@ -103,6 +115,44 @@ Use `--details` to see the source cells and class counts. This example selects o
 ```sh
 node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-tif indexed.tif --details
 ```
+
+## Screen a work area
+
+Use a GeoTIFF up to 1,000 by 1,000 cells to keep the original cell size and work area. Run each command once per output file. The DEM and [facility CSV](../examples/drainage-assets.csv) below are synthetic examples. Copy the elevation unit and vertical datum from your own DEM's documentation.
+
+```sh
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --elevation-unit m --vertical-datum 'Example datum' --threshold-tif first-connected.tif
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --elevation-unit m --vertical-datum 'Example datum' --level 1203 --mask-tif connected.tif
+```
+
+```text
+First connection levels for 29 of 30 cells. Wrote first-connected.tif.
+6 cells connected at water level 1203. Wrote connected.tif.
+```
+
+The threshold GeoTIFF gives the first water level that reaches each cell. Missing and unreachable cells are NoData. The mask shows which cells connect at the chosen level. Both files keep the source grid and CRS. The threshold file records the inlet cells and neighbor rule. Supply the unit and vertical datum to record both labels. With those labels, the mask also records the inlet cells, neighbor rule, and water level.
+
+Use the same inlet and a facility CSV to write one report. The program solves the DEM once for all facilities and levels.
+
+```sh
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --assets examples/drainage-assets.csv --levels 1203,1204 --elevation-unit m --vertical-datum 'Example datum' --report screening.csv
+```
+
+```text
+4 assets screened. At 1203 m: 1 connected. At 1204 m: 2 connected. Wrote screening.csv.
+```
+
+These two CSV rows show the change at the culvert inlet.
+
+```csv
+Asset ID,Asset type,Survey date,Easting (m),Northing (m),Ground elevation,First connected at,Water level,Status,Elevation unit,Vertical datum,Neighbors,Source coordinates (m),Coordinate system,DEM
+DEMO-02,Culvert inlet,12/1/2026,608459,5442093,1201,1204,1203,Low but isolated,m,Example datum,4,"608451,5442099",EPSG:26910,drainage-basin.tif
+DEMO-02,Culvert inlet,12/1/2026,608459,5442093,1201,1204,1204,Connected,m,Example datum,4,"608451,5442099",EPSG:26910,drainage-basin.tif
+```
+
+Give each asset a unique `asset_id` and supply `easting_m` and `northing_m` in the DEM's projected CRS in metres. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The optional `asset_type` and `survey_date` columns are copied as text. `inspection_date` is accepted as a survey date header. An ID that starts like a spreadsheet formula gets a row and column error.
+
+Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. Use `--level 1203` for one level, or change the report path to `screening.md` for a Markdown table. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
 
 ## Prepare an elevation CSV
 
