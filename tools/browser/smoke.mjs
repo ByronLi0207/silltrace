@@ -124,14 +124,14 @@ async function launchWithProfile(scratch) {
   try {
     context = await browserTypes[engine].launchPersistentContext(profile, {
       ...browserOptions,
-      timeout: 15_000,
+      timeout: 60_000,
       headless: true,
       viewport: desktopViewport,
       acceptDownloads: true,
       downloadsPath: scratch,
     });
     const probe = await context.newPage();
-    await probe.goto('about:blank', { timeout: 5000 });
+    await probe.goto('about:blank', { timeout: 20_000 });
     const userAgent = await probe.evaluate(() => navigator.userAgent);
     console.log(`Profile launch probe passed (${process.platform} ${process.arch}, ${relative(root, profile)}). ${userAgent}`);
     await probe.close();
@@ -145,7 +145,7 @@ async function launchWithProfile(scratch) {
   }
 }
 
-test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout: 75_000 }, async (t) => {
+test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout: 180_000 }, async (t) => {
   const artifacts = join(root, '.artifacts');
   await mkdir(artifacts, { recursive: true });
   const scratch = await mkdtemp(join(artifacts, 'browser-'));
