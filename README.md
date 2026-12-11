@@ -46,7 +46,7 @@ Run these commands from the root of the cloned repository. Use new paths for out
 | [Print the route as CSV](docs/usage.md#save-the-route-as-csv) | `node bin/silltrace.mjs data/sherman-island.csv --source 5,60 --target 150,60 --route` |
 | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) | `node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-tif wet.tif` |
 | [Save connection levels](docs/usage.md#save-first-connection-levels) | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --threshold-tif first.tif` |
-| [Screen facilities](docs/usage.md#screen-facilities-at-one-water-level) | `node bin/silltrace.mjs --help` |
+| [Screen facilities](docs/usage.md#screen-facilities-at-one-water-level) | `node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --assets examples/drainage-assets.csv --level 1204 --elevation-unit m --vertical-datum 'Example datum' --report screening.csv` |
 | [Check a point on a lidar tile](docs/case-luling.md#run-from-the-repository) | `node bin/silltrace.mjs examples/luling.tif --source 10,10 --target 100,100 --level 0.9` |
 
 The [usage guide](docs/usage.md) has full commands and example outputs.
