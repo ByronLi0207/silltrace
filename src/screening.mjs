@@ -131,17 +131,24 @@ function displayedElevation(value) {
   return value === '' ? value : Number(value.toFixed(3));
 }
 
-function formatReport(rows, parameters, { format, mapUnit, dateLabel, levels }) {
+function formatReport(rows, parameters, { format, mapUnit, dateLabel, levels, elevationUnit }) {
   if (format === 'md') {
     const singleLevel = levels.length === 1;
     const metadata = parameters.map(([label, value]) => `- ${label}: ${markdownField(value)}`);
-    if (singleLevel) metadata.push(`- Water level: ${levels[0]}`);
-    const headers = ['Asset ID', 'Ground elevation', 'First connected at',
+    const headers = ['Asset ID', 'Ground elevation', 'First connection level',
       ...(singleLevel ? [] : ['Water level']), 'Status'];
     const line = fields => '| ' + fields.map(markdownField).join(' | ') + ' |';
-    const records = rows.map(({ id, ground, threshold, level, status }) => line([
-      id, displayedElevation(ground), displayedElevation(threshold), ...(singleLevel ? [] : [level]), status,
-    ]));
+    const connectedByLevel = new Map();
+    const records = rows.map(({ id, ground, threshold, level, status }) => {
+      if (status === STATUS.connected) connectedByLevel.set(level, (connectedByLevel.get(level) ?? 0) + 1);
+      return line([id, displayedElevation(ground), displayedElevation(threshold), ...(singleLevel ? [] : [level]), status]);
+    });
+    if (singleLevel) {
+      metadata.push(`- Water level: ${levels[0]}`);
+    } else {
+      const unit = markdownField(elevationUnit);
+      for (const level of levels) metadata.push(`- At ${level} ${unit}: ${connectedByLevel.get(level) ?? 0} connected.`);
+    }
     const note = 'Ground elevations and first connection levels are rounded to three decimal places.';
     return [...metadata, '', line(headers), line(headers.map(() => '---')), ...records, '', note, ''].join('\n');
   }
@@ -184,5 +191,5 @@ export function screeningReport({ assets, dateLabel }, result, georeferencing, o
       rows.push({ ...asset, level, status: STATUS[status] });
     }
   }
-  return formatReport(rows, parameters, { format, mapUnit, dateLabel, levels });
+  return formatReport(rows, parameters, { format, mapUnit, dateLabel, levels, elevationUnit });
 }

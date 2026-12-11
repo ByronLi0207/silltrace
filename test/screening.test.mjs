@@ -85,12 +85,12 @@ test('screening CSV keeps the survey date when both date fields are present', ()
   assert.ok(text.includes(`000018,"'+Gate, west",2026-12-10,1.5,0.5,2,2,2,Connected,m,Local,4,"0.5,0.5 / 2.5,0.5"`));
 });
 
-test('Markdown screening puts run metadata above the asset rows', () => {
+test('Markdown screening puts run metadata and per-level counts above the asset rows', () => {
   const dem = 'examples/drainage-basin.tif';
   const { grid, georeferencing } = readGeoTiff(dem, false, true);
   const input = parseAssets(`${header},asset_type\n"ST-1 | <east>",608451,5442099,Gate`, 'assets.csv');
   const text = screeningReport(input, solve(grid, [0]), georeferencing, {
-    levels: [1203, 1203.0001], sourceCoordinates: [[608451, 5442099]],
+    levels: [1203.0001, 1199.9999], sourceCoordinates: [[608451, 5442099]],
     elevationUnit: 'm', verticalDatum: 'Local', dem, format: 'md',
   });
   const [metadata, table] = text.trimEnd().split('\n\n');
@@ -101,10 +101,12 @@ test('Markdown screening puts run metadata above the asset rows', () => {
     '- Source coordinates (m): 608451,5442099',
     '- Coordinate system: EPSG:26910',
     '- DEM: examples/drainage-basin.tif',
+    '- At 1203.0001 m: 1 connected.',
+    '- At 1199.9999 m: 0 connected.',
   ]);
-  assert.match(table, /^\| Asset ID \| Ground elevation \| First connected at \| Water level \| Status \|\n/);
-  assert.match(table, /^\| ST-1 \\\| &lt;east&gt; \|.*\| 1203 \| Connected \|$/m);
+  assert.match(table, /^\| Asset ID \| Ground elevation \| First connection level \| Water level \| Status \|\n/);
   assert.match(table, /^\| ST-1 \\\| &lt;east&gt; \|.*\| 1203\.0001 \| Connected \|$/m);
+  assert.match(table, /^\| ST-1 \\\| &lt;east&gt; \|.*\| 1199\.9999 \| Above the water \|$/m);
 });
 
 test('screening rejects geographic CRSs, unsupported units and US survey feet without a projected EPSG code', () => {

@@ -225,12 +225,6 @@ The threshold GeoTIFF gives the first water level that reaches each cell. Missin
 
 ### Screen facilities at one water level
 
-Run `node bin/silltrace.mjs --help` to see the CLI syntax for facility screening. The usage output includes this line.
-
-```text
-  silltrace GRID.tif --source-xy X,Y --assets FILE --levels V1,V2 --report FILE [options]
-```
-
 Use `--level` for a report at one water level.
 
 ```sh
@@ -253,7 +247,7 @@ node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --
 4 assets screened at 2 water levels. Wrote screening-levels.csv.
 ```
 
-Use `--report screening.md` for Markdown. It shows ground elevations and first connection levels to three decimal places at most. The CSV keeps the full precision. In a Markdown report for one level, the water level appears above the table. These two rows show the change at the culvert inlet.
+Use `--report screening-levels.md` for Markdown. It shows ground elevations and first connection levels to three decimal places at most. The CSV keeps the full precision. A Markdown report lists the water level for a single-level run or the connected count at each level for a multi-level run. These two rows show the change at the culvert inlet.
 
 - Elevation unit: m
 - Vertical datum: Example datum
@@ -261,8 +255,10 @@ Use `--report screening.md` for Markdown. It shows ground elevations and first c
 - Source coordinates (m): 608451,5442099
 - Coordinate system: EPSG:26910
 - DEM: drainage-basin.tif
+- At 1203 m: 1 connected.
+- At 1204 m: 2 connected.
 
-| Asset ID | Ground elevation | First connected at | Water level | Status |
+| Asset ID | Ground elevation | First connection level | Water level | Status |
 | --- | --- | --- | --- | --- |
 | DEMO-02 | 1201 | 1204 | 1203 | Low but isolated |
 | DEMO-02 | 1201 | 1204 | 1204 | Connected |
@@ -270,6 +266,8 @@ Use `--report screening.md` for Markdown. It shows ground elevations and first c
 Give each asset a unique `asset_id`. For a DEM in metres, use `easting_m` and `northing_m` in the DEM's projected CRS. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The CSV copies `asset_type` as text. It labels `survey_date` as `Survey date` and `inspection_date` as `Inspection date`. If both date columns are present, it uses `survey_date`. An ID that starts like a spreadsheet formula gets a row and column error.
 
 Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. The CSV includes the report metadata on each row and skips columns that are empty for the whole report. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
+
+### Join screening results in QGIS
 
 For a GeoPackage with work orders, access roads, and crew assignments, load `screening.csv` from the [one-level example](#screen-facilities-at-one-water-level) as **Delimited Text** with **No geometry** in QGIS, then use [Join attributes by field value](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeneral.html#join-attributes-by-field-value) to match the original facility point layer's `asset_id` to the report's `Asset ID`, copy `Water level`, `First connected at`, and `Status`, and save the joined layer.
 
@@ -289,7 +287,11 @@ node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets e
 
 Use `--report luling-screening.md` to see when the example culvert connects. Heights and water levels are in US survey feet relative to NAVD88.
 
-| Asset ID | Ground elevation | First connected at | Water level | Status |
+- At 0.9 US survey ft: 1 connected.
+- At 1 US survey ft: 2 connected.
+- At 1.2 US survey ft: 4 connected.
+
+| Asset ID | Ground elevation | First connection level | Water level | Status |
 | --- | --- | --- | --- | --- |
 | DEMO-LUL-01 | 0.867 | 0.973 | 0.9 | Low but isolated |
 | DEMO-LUL-01 | 0.867 | 0.973 | 1 | Connected |

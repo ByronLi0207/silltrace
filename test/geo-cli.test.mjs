@@ -145,10 +145,13 @@ test('the CLI screens the same asset at each water level and writes CSV or Markd
   assert.match(csvText, /ST-007,Culvert inlet,2026-12-01,608459,5442093,1201,1204,1203,Low but isolated,m,NAVD 88,4,"608451,5442099",EPSG:26910,drainage-basin.tif/);
   assert.match(csvText, /ST-007,.*1204,1204,Connected/);
 
-  const mdRun = run(...args, '--level', '1203', '--report', markdown);
+  const mdRun = run(...args, '--levels', '1203,1204', '--report', markdown);
   assert.equal(mdRun.status, 0, mdRun.stderr);
-  assert.equal(mdRun.stdout, `1 asset screened at 1203 m. Wrote ${markdown}.\n`);
-  assert.match(readFileSync(markdown, 'utf8'), /\| ST-007 \|.*\| Low but isolated \|/);
+  assert.equal(mdRun.stdout, `1 asset screened at 2 water levels. Wrote ${markdown}.\n`);
+  const [metadata, table] = readFileSync(markdown, 'utf8').trimEnd().split('\n\n');
+  assert.match(metadata, /- At 1203 m: 0 connected\.\n- At 1204 m: 1 connected\.$/);
+  assert.match(table, /^\| ST-007 \| 1201 \| 1204 \| 1203 \| Low but isolated \|$/m);
+  assert.match(table, /^\| ST-007 \| 1201 \| 1204 \| 1204 \| Connected \|$/m);
   const retry = run(...args, '--level', '1204', '--report', csv);
   assert.equal(retry.status, 2);
   assert.match(retry.stderr, /already exists.*--report/);
@@ -203,7 +206,7 @@ test('the US survey foot Markdown keeps run metadata above a narrow results tabl
     '- Source coordinates (US survey ft): 3623773,507375', '- Coordinate system: EPSG:3452',
     '- DEM: luling.tif', '- Water level: 0.9',
   ]);
-  assert.match(table, /^\| Asset ID \| Ground elevation \| First connected at \| Status \|\n/);
+  assert.match(table, /^\| Asset ID \| Ground elevation \| First connection level \| Status \|\n/);
   assert.match(table, /^\| DEMO-01 \| 0\.867 \| 0\.973 \| Low but isolated \|$/m);
 });
 

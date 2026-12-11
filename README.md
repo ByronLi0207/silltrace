@@ -47,9 +47,11 @@ Run these commands from the root of the cloned repository. Use new paths for out
 | [Save a GeoTIFF mask](docs/usage.md#save-a-geotiff-mask) | `node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-tif wet.tif` |
 | [Save connection levels](docs/usage.md#save-first-connection-levels) | `node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --threshold-tif first.tif` |
 | [Screen facilities](docs/usage.md#screen-facilities-at-one-water-level) | `node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 --assets examples/drainage-assets.csv --level 1204 --elevation-unit m --vertical-datum 'Example datum' --report screening.csv` |
-| [Check a point on a lidar tile](docs/case-luling.md#run-from-the-repository) | `node bin/silltrace.mjs examples/luling.tif --source 10,10 --target 100,100 --level 0.9` |
+| [Screen facilities at three levels](docs/usage.md#screen-in-us-survey-feet) | `node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets examples/luling-assets.csv --levels 0.9,1,1.2 --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report luling-screening.csv` |
 
 The [usage guide](docs/usage.md) has full commands and example outputs.
+
+[Join screening results to facility records in QGIS](docs/usage.md#join-screening-results-in-qgis).
 
 ## Input format
 
