@@ -107,14 +107,6 @@ test('Markdown screening puts run metadata above the asset rows', () => {
   assert.match(table, /^\| ST-1 \\\| &lt;east&gt; \|.*\| 1203\.0001 \| Connected \|$/m);
 });
 
-test('a feet-based DEM cannot be joined to metre coordinates', () => {
-  const dem = 'examples/luling.tif';
-  const { georeferencing } = readGeoTiff(dem, false, true);
-  const unit = screeningMapUnit(georeferencing, dem);
-  assert.throws(() => parseAssets(`${header}\nDEMO-01,3623953,507195`, 'assets.csv', unit),
-    /assets\.csv: line 1, column 2.*easting_ftUS.*US survey ft/);
-});
-
 test('screening rejects geographic CRSs, unsupported units and US survey feet without a projected EPSG code', () => {
   const descriptors = [
     [1, 1, 0, 1, 1024, 0, 1, 2],

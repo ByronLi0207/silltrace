@@ -55,6 +55,8 @@ test('the route guide matches the CLI CSV and avoids the full-grid script', () =
   });
   assert.equal(status, 0, stderr);
   assert.doesNotMatch(section, /#place-sherman-island-results-on-a-map\b/);
-  const [header] = stdout.split('\n');
+  const [header, ...rows] = stdout.trimEnd().split('\n');
+  assert.equal(header, 'step,column,row,elevation,source,target,spill_point');
+  assert.equal(rows.length, 222);
   assert.ok(section.includes(`\`${header}\``), `The route guide should list the CSV header: ${header}`);
 });

@@ -343,9 +343,7 @@ console.log(route.level, route.cells.length);   // 2.254 222
 
 This is static connectivity of a surface. It omits water volume, flow, timing, tides, culverts and levee failure. Match the water level and DEM elevation units and vertical reference. A crop can cut off a route that would go around its edge.
 
-Missing cells block water. A target with no elevation exits with status `2` for both the summary and `--route`.
-
-Both formats allow up to 1,000 cells per side. CSVs can be up to 8 MiB and 250,000 cells. GeoTIFFs can be up to 16 MiB and 1,000,000 cells.
+Missing cells block water. See the [CSV limits](#prepare-an-elevation-csv) and [GeoTIFF limits](#save-an-ascii-mask).
 
 ## Run the browser tests
 

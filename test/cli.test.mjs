@@ -19,13 +19,6 @@ test('reports the connection level and counts for the bundled terrain', () => {
   assert.match(stdout, /At water level 2: 9562 cells connected/);
 });
 
-test('--route prints one CSV row per cell on the route', () => {
-  const { stdout } = run(grid, '--source', '5,60', '--target', '150,60', '--route');
-  const rows = stdout.trim().split('\n');
-  assert.equal(rows[0], 'step,column,row,elevation,source,target,spill_point');
-  assert.equal(rows.length, 223);
-});
-
 test('a cell outside the grid is a usage error', () => {
   const { status, stderr } = run(grid, '--source', '5,60', '--target', '500,60');
   assert.equal(status, 2);
@@ -269,8 +262,8 @@ function copyDrainage(t) {
 
 test('a GeoTIFF with an external validity mask is rejected in both modes', (t) => {
   const path = copyDrainage(t);
-  const mask = new URL('./fixtures/drainage-basin.tif.msk', import.meta.url);
-  writeFileSync(path + '.msk', readFileSync(mask));
+  // The CLI rejects an external mask as soon as it finds the sidecar.
+  writeFileSync(path + '.msk', '');
   for (const mode of [['--mask'], ['--target', '5,0']]) {
     const { status, stdout, stderr } = run(path, '--source', '0,0', '--level', '1203', ...mode);
     assert.equal(status, 2);
