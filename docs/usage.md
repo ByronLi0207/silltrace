@@ -116,6 +116,8 @@ For `--mask`, use a self-contained, north-up GeoTIFF with square cells and embed
 
 Use a single-band classic GeoTIFF up to 16 MiB, 10,000 cells per side, and 4 million cells total. It accepts Float32 and signed Int16 samples, uncompressed or Deflate.
 
+For Float32 GeoTIFFs, water levels are compared at the same precision as the stored elevations. For example, entering `1.2` includes cells that first connect at `1.2` in the raster.
+
 Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
 
 ## Find a route on a GeoTIFF
@@ -318,7 +320,7 @@ Use `easting_ftUS` and `northing_ftUS` for a GeoTIFF with an embedded projected 
 
 ## Make a dispatch list
 
-Use `--dispatch` with `--levels BASELINE,TARGET` to list assets that first connect as water rises between two levels. An asset joins the list when its first connection level is above the baseline and at or below the target. The comparison uses the DEM elevations at full precision.
+Use `--dispatch` with `--levels BASELINE,TARGET` to list assets that first connect as water rises between two levels. An asset joins the list when its first connection level is above the baseline and at or below the target. Asset selection uses the stored elevations before rounding for display.
 
 The [example inspection CSV](../examples/luling-inspection.csv) has 64 fictional culverts, road low points, and pump platforms. The bundled Luling DEM has 2 US survey ft cells and uses NAVD88 for elevations.
 
@@ -327,10 +329,12 @@ node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets e
 ```
 
 ```text
-53 of 64 assets newly connected between 0.9 and 1 US survey ft. Wrote dispatch.csv.
+53 of 64 assets newly connected between 0.9 and 1 US survey ft. 1 asset not assessed. DEMO-INS-064 (Outside the DEM). Wrote dispatch.csv.
 ```
 
 The UTF-8 CSV opens in Excel. The first record gives the levels, units, and other run details. The table starts on the second record. Skip the first record when importing the table by script. Import key columns as text to keep leading zeros.
+
+The terminal summary and report list any asset IDs that fall outside the DEM or on cells with no elevation. Check those coordinates and the DEM coverage before assigning work.
 
 ```csv
 Asset ID,Crew,Reach ID,Access road,Work order,First connection level

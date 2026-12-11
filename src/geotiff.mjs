@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { cellClass, createGrid } from './core.mjs';
+import { cellClass, createGrid, waterLevelForGrid } from './core.mjs';
 
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_CELLS = 4_000_000;
@@ -253,7 +253,8 @@ function readSamples(bytes, directory, littleEndian, width, height) {
   if (offsets?.length !== blockCount || byteCounts?.length !== blockCount) {
     throw new Error(`Expected ${blockCount} GeoTIFF ${tiled ? 'tiles' : 'strips'}.`);
   }
-  const elevations = new Float64Array(width * height);
+  const SampleArray = floating ? Float32Array : Float64Array;
+  const elevations = new SampleArray(width * height);
   const rowBytes = blockWidth * sampleBytes;
 
   for (let index = 0; index < blockCount; index++) {
@@ -340,7 +341,9 @@ export function readGeoTiff(path, needsPlacement, needsGeoreferencing = false) {
 }
 
 export function asciiMask(result, level, { x, south, cellSize }) {
-  const { grid: { width, height, elevations }, levels } = result;
+  const { grid, levels } = result;
+  const { width, height, elevations } = grid;
+  const waterLevel = waterLevelForGrid(grid, level);
   const lines = [
     `NCOLS ${width}`, `NROWS ${height}`, `XLLCORNER ${x}`, `YLLCORNER ${south}`,
     `CELLSIZE ${cellSize}`, `NODATA_VALUE ${ASCII_NO_DATA}`,
@@ -348,7 +351,7 @@ export function asciiMask(result, level, { x, south, cellSize }) {
   for (let start = 0; start < elevations.length; start += width) {
     const row = [];
     for (let index = start; index < start + width; index++) {
-      const status = cellClass(elevations[index], levels[index], level);
+      const status = cellClass(elevations[index], levels[index], waterLevel);
       row.push(status === 'missing' ? ASCII_NO_DATA : Number(status === 'connected'));
     }
     lines.push(row.join(' '));

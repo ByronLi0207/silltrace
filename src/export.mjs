@@ -1,16 +1,17 @@
-import { cellClass } from './core.mjs';
+import { cellClass, waterLevelForGrid } from './core.mjs';
 
 const HEADER = 'column,row,elevation,connection_level,status,source,parent_column,parent_row,water_level,neighbors';
 
 export function connectionCsv(result, level) {
   const { grid, sources, neighbors, levels, predecessors } = result;
+  const waterLevel = waterLevelForGrid(grid, level);
   const sourceSet = new Set(sources);
   const output = [HEADER];
   for (let index = 0; index < grid.elevations.length; index++) {
     const z = grid.elevations[index];
     const threshold = levels[index];
     const parent = predecessors[index];
-    const status = cellClass(z, threshold, level);
+    const status = cellClass(z, threshold, waterLevel);
     output.push([
       index % grid.width, Math.floor(index / grid.width),
       Number.isFinite(z) ? z : '',

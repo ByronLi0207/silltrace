@@ -29,7 +29,8 @@ function checkElevation(value, row, column) {
 export function createGrid(width, height, elevations, maxCells = MAX_CELLS, maxDimension = MAX_DIMENSION) {
   checkSize(width, height, maxCells, maxDimension);
   const count = width * height;
-  const supported = Array.isArray(elevations) || elevations instanceof Float32Array || elevations instanceof Float64Array;
+  const float32 = elevations instanceof Float32Array;
+  const supported = Array.isArray(elevations) || float32 || elevations instanceof Float64Array;
   if (!supported || elevations.length !== count) {
     throw new TypeError('Grid requires ' + count + ' elevations in an array, Float32Array, or Float64Array.');
   }
@@ -47,7 +48,7 @@ export function createGrid(width, height, elevations, maxCells = MAX_CELLS, maxD
     copy[index] = value;
   }
   if (min === Infinity) throw new RangeError('Grid requires at least one finite elevation.');
-  return Object.freeze({ width, height, elevations: copy, min, max });
+  return Object.freeze({ width, height, elevations: copy, min, max, ...(float32 && { float32 }) });
 }
 
 function splitCsvRow(row, limit) {
@@ -248,13 +249,23 @@ export function cellClass(elevation, connectionLevel, waterLevel) {
   return elevation <= waterLevel ? 'isolated' : 'above';
 }
 
+/** Match the stored elevation precision when comparing a water level. */
+export function waterLevelForGrid(grid, level) {
+  if (!grid.float32) return level;
+  const rounded = Math.fround(level);
+  // Keep a finite level above the Float32 range below unreachable cells' Infinity.
+  return Number.isFinite(rounded) ? rounded : level;
+}
+
 /** Count cells in each class at a finite water level. */
 export function summarize(result, level) {
   if (!Number.isFinite(level)) throw new RangeError('Water level must be finite.');
-  const { grid: { elevations }, levels } = result;
+  const { grid, levels } = result;
+  const { elevations } = grid;
+  const waterLevel = waterLevelForGrid(grid, level);
   const counts = { connected: 0, isolated: 0, above: 0, missing: 0 };
   for (let index = 0; index < levels.length; index++) {
-    counts[cellClass(elevations[index], levels[index], level)]++;
+    counts[cellClass(elevations[index], levels[index], waterLevel)]++;
   }
   return counts;
 }

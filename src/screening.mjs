@@ -1,4 +1,4 @@
-import { cellClass } from './core.mjs';
+import { cellClass, waterLevelForGrid } from './core.mjs';
 import { mapToCell } from './geotiff.mjs';
 import { geoTiffEpsg, geoTiffHasNonProjectedMetres, geoTiffMapUnit } from './geotiff-crs.mjs';
 
@@ -187,6 +187,7 @@ export function screeningReport({ assets, dateLabel }, result, georeferencing, o
     ['Elevation unit', elevationUnit], ['Vertical datum', verticalDatum], ['Neighbors', neighbors],
     [`Source coordinates (${mapUnit})`, sources], ['Coordinate system', crs], ['DEM', dem],
   ];
+  const waterLevels = Array.from(levels, level => [level, waterLevelForGrid(grid, level)]);
   const rows = [];
   for (const { id, type, date, x, y } of assets) {
     const index = assetIndex({ x, y }, grid, georeferencing);
@@ -194,8 +195,8 @@ export function screeningReport({ assets, dateLabel }, result, georeferencing, o
     const threshold = thresholds[index];
     const asset = { id, type, date, x, y, ground: Number.isFinite(z) ? z : '',
       threshold: Number.isFinite(threshold) ? threshold : '' };
-    for (const level of levels) {
-      const status = index === -1 ? 'outside' : cellClass(z, threshold, level);
+    for (const [level, waterLevel] of waterLevels) {
+      const status = index === -1 ? 'outside' : cellClass(z, threshold, waterLevel);
       rows.push({ ...asset, level, status: STATUS[status] });
     }
   }
@@ -217,10 +218,20 @@ function dispatchOrder([leftId, leftCrew, leftReach], [rightId, rightCrew, right
 export function dispatchReport({ assets }, result, georeferencing, options) {
   const { baseline, target, elevationUnit, verticalDatum, sourceCoordinates, dem, assetFile,
     version, mapUnit, format } = options;
+  const { grid, levels } = result;
+  const baselineLevel = waterLevelForGrid(grid, baseline);
+  const targetLevel = waterLevelForGrid(grid, target);
   const rows = [];
+  const unassessed = [];
   for (const asset of assets) {
-    const threshold = result.levels[assetIndex(asset, result.grid, georeferencing)];
-    if (threshold > baseline && threshold <= target) rows.push([asset.id, ...asset.dispatchFields, threshold]);
+    const index = assetIndex(asset, grid, georeferencing);
+    if (index === -1 || Number.isNaN(grid.elevations[index])) {
+      const status = index === -1 ? STATUS.outside : STATUS.missing;
+      unassessed.push(`${asset.id} (${status})`);
+      continue;
+    }
+    const threshold = levels[index];
+    if (threshold > baselineLevel && threshold <= targetLevel) rows.push([asset.id, ...asset.dispatchFields, threshold]);
   }
   rows.sort(dispatchOrder);
   const epsg = geoTiffEpsg(georeferencing);
@@ -232,6 +243,9 @@ export function dispatchReport({ assets }, result, georeferencing, options) {
     ['Coordinate system', epsg ? `EPSG:${epsg}` : 'See DEM'], ['DEM', dem],
     ['Asset file', assetFile], ['Silltrace version', version],
   ];
+  if (unassessed.length) {
+    metadata.push(['Assets not assessed', unassessed.length], ['Unassessed asset IDs', unassessed.join(', ')]);
+  }
   const headers = ['Asset ID', ...DISPATCH_FIELDS.map(([, label]) => label), 'First connection level'];
   const columns = [...headers.keys()].filter(index => index === 0 || index === headers.length - 1
     || rows.some(row => row[index].trim()));
@@ -239,13 +253,13 @@ export function dispatchReport({ assets }, result, georeferencing, options) {
   if (format === 'csv') {
     const summary = metadata.map(([label, value]) => `${label}: ${value}`).join(' | ').replace(/[\r\n]/g, ' ');
     const lines = [[summary], ...contents].map(row => row.map(csvField).join(','));
-    return { count: rows.length, text: '\uFEFF' + lines.join('\r\n') + '\r\n' };
+    return { count: rows.length, unassessed, text: '\uFEFF' + lines.join('\r\n') + '\r\n' };
   }
   const line = row => '| ' + row.map(markdownField).join(' | ') + ' |';
   const [header, ...data] = contents;
   for (const row of data) row[row.length - 1] = displayedElevation(row.at(-1));
   const notes = metadata.map(([label, value]) => `- ${label}: ${markdownField(value)}`);
   const note = 'First connection levels are rounded to three decimal places after assets are selected.';
-  return { count: rows.length, text: [...notes, '', line(header), line(header.map(() => '---')),
+  return { count: rows.length, unassessed, text: [...notes, '', line(header), line(header.map(() => '---')),
     ...data.map(line), '', note, ''].join('\n') };
 }

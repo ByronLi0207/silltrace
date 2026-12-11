@@ -25,6 +25,17 @@ test('createGrid copies Float32 raster values and missing cells without changing
   assert.equal(trace(solve(grid, [1]), 2).level, stored);
 });
 
+test('water level counts use Float32 precision only for Float32 elevations', () => {
+  const elevations = [0.5, 1.2, 0.5, NaN, 0.5];
+  const float32 = solve(createGrid(5, 1, new Float32Array(elevations)), [0]);
+  assert.deepEqual(summarize(float32, 1.2), { connected: 3, isolated: 1, above: 0, missing: 1 });
+  assert.equal(summarize(float32, 1.19999).connected, 1);
+  assert.equal(summarize(float32, Number.MAX_VALUE).connected, 3);
+
+  const csv = solve(parseGrid('0.5,1.20000001,0.5'), [0]);
+  assert.equal(summarize(csv, 1.2).connected, 1);
+});
+
 test('createGrid rejects dimensions, lengths, and invalid elevation values', () => {
   assert.equal(MAX_CELLS, 250_000);
   assert.equal(MAX_DIMENSION, 1_000);

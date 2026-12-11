@@ -326,6 +326,61 @@ test('Float32 route summaries round displayed elevations while keeping exact con
   assert.equal(route.properties.first_connection_level, 0.9728107452392578);
 });
 
+test('decimal water levels match Float32 elevations in reports, dispatch, and masks', async (t) => {
+  const directory = scratch(t);
+  const dem = join(directory, 'decimal-crest.tif');
+  const assets = join(directory, 'assets.csv');
+  const fixture = fileURLToPath(new URL('./fixtures/near-one-nodata.tif', import.meta.url));
+  const { bytes, data, little, tags } = tiff(fixture);
+  const strip = data.getUint32(tags.get(273).offset, little);
+  for (const [index, elevation] of [0.5, 1.2, 0.5].entries()) {
+    data.setFloat32(strip + 4 * index, elevation, little);
+  }
+  writeFileSync(dem, bytes);
+  writeFileSync(assets, 'asset_id,easting_m,northing_m\nA,608455,5442099\n', 'utf8');
+  const args = [dem, '--source-xy', '608451,5442099'];
+  const reports = [...args, '--assets', assets, '--elevation-unit', 'm', '--vertical-datum', 'NAVD88'];
+
+  await t.test('screening includes the crest at the entered level', () => {
+    const output = join(directory, 'screening.md');
+    const { status, stderr } = run(...reports, '--levels', '1,1.2', '--report', output);
+    assert.equal(status, 0, stderr);
+    const report = readFileSync(output, 'utf8');
+    assert.match(report, /At 1\.2 m: 1 connected/);
+    assert.ok(report.includes('| A | 0.5 | 1.2 | 1.2 | Connected |'), report);
+  });
+
+  await t.test('dispatch includes the target boundary and excludes the baseline boundary', () => {
+    for (const [levels, count] of [['1,1.2', 1], ['1.2,1.4', 0]]) {
+      const output = join(directory, `dispatch-${count}.md`);
+      const { status, stdout, stderr } = run(...reports, '--levels', levels, '--dispatch', '--report', output);
+      assert.equal(status, 0, stderr);
+      assert.ok(stdout.startsWith(`${count} of 1 asset newly connected`), stdout);
+      assert.equal(readFileSync(output, 'utf8').includes('| A | 1.2 |'), count === 1);
+    }
+  });
+
+  await t.test('the GeoTIFF mask and terminal count agree', () => {
+    const output = join(directory, 'mask.tif');
+    const { status, stdout, stderr } = run(...args, '--level', '1.2', '--mask-tif', output);
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^3 cells connected at water level 1\.2\./);
+    assert.deepEqual(readMask(output), [[1, 1, 1]]);
+  });
+
+  await t.test('the ASCII mask includes all three cells', () => {
+    const { status, stdout, stderr } = run(dem, '--source', '0,0', '--level', '1.2', '--mask');
+    assert.equal(status, 0, stderr);
+    assert.equal(stdout.trimEnd().split('\n').at(-1), '1 1 1');
+  });
+
+  await t.test('the target summary agrees with the displayed first connection level', () => {
+    const { status, stdout, stderr } = run(...args, '--target-xy', '608455,5442099', '--level', '1.2');
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^Target \(2, 0\) at water level 1\.2: connected$/m);
+  });
+});
+
 test('a map target selects the same Luling route as its cell indices', () => {
   const byCell = run(luling, '--source', '10,10', '--target', '100,100', '--route');
   assert.equal(byCell.status, 0, byCell.stderr);

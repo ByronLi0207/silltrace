@@ -18,7 +18,7 @@ function setup(t, input) {
   return { directory, run };
 }
 
-test('dispatch includes only first connections in the chosen interval and groups the original keys', (t) => {
+test('dispatch selects first connections, groups keys and lists unassessed assets', (t) => {
   const input = [
     '\uFEFF',
     ' Asset ID , Easting (m) , NORTHING_m , Crew , Reach ID , Access road , Work order , Inspection Date ',
@@ -38,11 +38,13 @@ test('dispatch includes only first connections in the chosen interval and groups
   const csv = join(directory, 'dispatch.csv');
   const result = run(csv, '--levels', '1203,1204');
   assert.equal(result.status, 0, result.stderr);
+  const unassessed = 'NO-DATA (Missing elevation), OUTSIDE (Outside the DEM)';
   assert.equal(result.stdout.trim().replaceAll('\\', '/'),
-    `5 of 10 assets newly connected between 1203 and 1204 m. Wrote ${csv.replaceAll('\\', '/')}.`);
+    `5 of 10 assets newly connected between 1203 and 1204 m. 2 assets not assessed. ${unassessed}. Wrote ${csv.replaceAll('\\', '/')}.`);
   const [summary, ...rows] = readFileSync(csv, 'utf8').trimEnd().split('\r\n');
   assert.match(summary, /^\uFEFF"Newly connected assets: 5 of 10 \| Baseline water level: 1203 \| Target water level: 1204 \| Elevation unit: m \| Vertical datum: Example datum \| Neighbors: 4/);
-  assert.match(summary, /Source coordinates \(m\): 608451,5442099 \| Coordinate system: EPSG:26910 \| DEM: drainage-basin\.tif \| Asset file: inspection\.csv \| Silltrace version: \d+\.\d+\.\d+"$/);
+  assert.match(summary, /Source coordinates \(m\): 608451,5442099 \| Coordinate system: EPSG:26910 \| DEM: drainage-basin\.tif \| Asset file: inspection\.csv \| Silltrace version: \d+\.\d+\.\d+ \|/);
+  assert.ok(summary.endsWith(` | Assets not assessed: 2 | Unassessed asset IDs: ${unassessed}"`));
   // The north-south ridge at column 2 is at least 1204 m. Its low point in
   // row 2 reaches every selected asset along cells at or below 1204 m.
   assert.deepEqual(rows, [
@@ -56,8 +58,10 @@ test('dispatch includes only first connections in the chosen interval and groups
   const md = join(directory, 'dispatch.md');
   const markdown = run(md, '--levels', '1203,1204');
   assert.equal(markdown.status, 0, markdown.stderr);
+  assert.ok(markdown.stdout.includes(`2 assets not assessed. ${unassessed}.`));
   const report = readFileSync(md, 'utf8');
   assert.match(report, /^- Newly connected assets: 5 of 10\n- Baseline water level: 1203\n- Target water level: 1204/m);
+  assert.ok(report.includes(`- Assets not assessed: 2\n- Unassessed asset IDs: ${unassessed}\n`));
   assert.match(report, /^\| Asset ID \| Crew \| Reach ID \| Access road \| Work order \| First connection level \|$/m);
   assert.ok(report.includes('| S-02 | Crew A | R01 | North \\| South Road | WO-02 | 1204 |'));
   assert.equal(report.split('\n').filter(line => line.startsWith('| ')).length, rows.length + 1);

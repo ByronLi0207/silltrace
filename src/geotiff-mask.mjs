@@ -1,11 +1,13 @@
-import { cellClass } from './core.mjs';
+import { cellClass, waterLevelForGrid } from './core.mjs';
 import { float32NoDataMatches } from './geotiff.mjs';
 
 const STRIP_OFFSET = 273;
 const NO_DATA = 42113;
 
 export function geoTiffMask(result, level, georeferencing, parameters) {
-  const { grid: { elevations }, levels } = result;
+  const { grid, levels } = result;
+  const { elevations } = grid;
+  const waterLevel = waterLevelForGrid(grid, level);
   const { noData } = georeferencing;
   let missing = Math.fround(Number(noData?.replace(/^([+-]?)inf(?:inity)?$/i, '$1Infinity')));
   let replacementTag;
@@ -17,8 +19,8 @@ export function geoTiffMask(result, level, georeferencing, parameters) {
     replacementTag = 'nan';
   }
 
-  return encodeGeoTiff(result.grid, georeferencing, index => {
-    const status = cellClass(elevations[index], levels[index], level);
+  return encodeGeoTiff(grid, georeferencing, index => {
+    const status = cellClass(elevations[index], levels[index], waterLevel);
     return status === 'missing' ? missing : Number(status === 'connected');
   }, replacementTag, parameters && rasterMetadata(result, parameters, level));
 }

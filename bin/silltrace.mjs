@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { parseArgs } from 'node:util';
 import packageInfo from '../package.json' with { type: 'json' };
-import { cellClass, parseGrid, solve, summarize, trace } from '../src/core.mjs';
+import { cellClass, parseGrid, solve, summarize, trace, waterLevelForGrid } from '../src/core.mjs';
 import { routeCsv } from '../src/export.mjs';
 import { geoTiffMask, geoTiffThresholds } from '../src/geotiff-mask.mjs';
 import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
@@ -324,7 +324,7 @@ function displayedElevation(value) {
 
 function printLevelCounts(result, level) {
   if (usesMapCoordinates) {
-    const status = cellClass(grid.elevations[target], result.levels[target], level);
+    const status = cellClass(grid.elevations[target], result.levels[target], waterLevelForGrid(grid, level));
     const label = { connected: 'connected', isolated: 'low but isolated', above: 'above the water' }[status];
     console.log(`Target ${at(target)} at water level ${level}: ${label}`);
   }
@@ -366,6 +366,11 @@ if (screening) {
       });
       report = output.text;
       summary = `${output.count} of ${count} newly connected between ${baseline} and ${target} ${elevationUnit}.`;
+      const { length: unassessedCount } = output.unassessed;
+      if (unassessedCount) {
+        const reasons = output.unassessed.join(', ').replace(/[\r\n]/g, ' ');
+        summary += ` ${unassessedCount} ${unassessedCount === 1 ? 'asset' : 'assets'} not assessed. ${reasons}.`;
+      }
     } else {
       report = screeningReport(facilityInput, result, georeferencing, options);
       const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
