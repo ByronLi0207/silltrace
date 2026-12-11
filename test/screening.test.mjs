@@ -72,6 +72,35 @@ test('asset CSV errors locate the field and say how to repair it', () => {
   }
 });
 
+test('GDAL geometry columns preserve text and yield to complete explicit coordinate pairs', () => {
+  const exported = '\uFEFFY,asset_id,X,asset_type\r\n5442087.5,\u00c9T-001,608467.5,Caf\u00e9 plot';
+  assert.deepEqual(parseAssets(exported, 'plots.csv').assets,
+    [{ id: '\u00c9T-001', x: 608467.5, y: 5442087.5, type: 'Caf\u00e9 plot', date: '' }]);
+  const competing = 'asset_id,X,Y,POINT_X,POINT_Y,easting_m,northing_m\n001,10,20,30,40,50,60';
+  const axes = input => parseAssets(input, 'plots.csv').assets.map(({ x, y }) => [x, y]);
+  assert.deepEqual(axes(competing), [[50, 60]]);
+  assert.deepEqual(axes(competing.replace(',easting_m,northing_m', '').replace(',50,60', '')), [[30, 40]]);
+  assert.throws(() => axes(competing.replace(',50,60', ',,60')), /\(easting_m\): coordinate is blank/);
+  assert.throws(() => axes(competing.replace('northing_m', 'northing_ftUS')), /add a northing_m column/);
+  assert.throws(() => axes('asset_id,X,Y,POINT_X\n001,10,20,30'), /add a easting_m column/);
+  assert.throws(() => axes('asset_id,X\n001,10'), /add a easting_m column/);
+});
+
+test('GDAL point coordinates reject blank and locale-formatted numbers', () => {
+  assert.throws(() => parseAssets('X,Y,asset_id\r\n,5442087.5,001', 'plots.csv'),
+    /line 2, column 1 \(X\): coordinate is blank/);
+  for (const coordinate of ['"608,467"', '"608.467,5"', '608\u202f467.5', 'Infinity']) {
+    assert.throws(() => parseAssets(`X,Y,asset_id\r\n${coordinate},5442087.5,001`, 'plots.csv'),
+      /line 2, column 1 \(X\): use a finite number in metres with a decimal point/);
+  }
+});
+
+test('GDAL point coordinates cannot silently underflow to zero', () => {
+  assert.throws(() => parseAssets('X,Y,asset_id\n-1e-999,0.5,001', 'plots.csv'),
+    /line 2, column 1 \(X\): coordinate is too small to represent/);
+  assert.equal(parseAssets('X,Y,asset_id\n0e-999,0.5,001', 'plots.csv').assets[0].x, 0);
+});
+
 test('a blank coordinate asks for a value in the DEM CRS', () => {
   const text = '\uFEFFAsset ID,Easting (m),Northing (m),Inspection Date,\r\n'
     + '00023,"500,009",,10/12/2026,\r\n';

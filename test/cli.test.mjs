@@ -19,6 +19,59 @@ test('reports the connection level and counts for the bundled terrain', () => {
   assert.match(stdout, /At water level 2: 9562 cells connected/);
 });
 
+test('a survey grid can report the route and combined counts from two indexed inlets', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'turnout-survey.csv');
+  writeFileSync(path, '10.2,10.4,11.7,10.5,10.1\n10.3,10.6,11.4,10.4,10.3\n10.5,10.7,11.6,10.2,10.4\n');
+  const args = [path, '--sources', '0,0;4,0', '--target', '3,2'];
+  const summary = run(...args, '--level', '10.6');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /^Connects at water level: 10\.4$/m);
+  assert.match(summary.stdout, /^Sources \(0, 0\), \(4, 0\), target \(3, 2\)$/m);
+  assert.match(summary.stdout, /^At water level 10\.6: 11 cells connected, 0 low but isolated, 4 above the water, 0 missing elevation$/m);
+
+  const route = run(...args, '--route');
+  assert.equal(route.status, 0, route.stderr);
+  assert.match(route.stdout, /^0,4,0,10\.1,1,0,0$/m);
+  assert.match(route.stdout, /^3,3,2,10\.2,0,1,0$/m);
+});
+
+test('indexed inlet lists handle a one-row BOM grid and identify a missing source', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'one-row.csv');
+  writeFileSync(path, '\uFEFF1,,2\r\n');
+  const summary = run(path, '--sources', ' 0,0 ; 2,0 ; 2.0,0 ', '--target', '2,0', '--level', '2');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /^Sources \(0, 0\), \(2, 0\), target \(2, 0\)$/m);
+  assert.match(summary.stdout, /^At water level 2: 2 cells connected, 0 low but isolated, 0 above the water, 1 missing elevation$/m);
+
+  const missing = run(path, '--sources', '0,0;1,0', '--target', '2,0', '--route');
+  assert.equal(missing.status, 2);
+  assert.equal(missing.stdout, '');
+  assert.match(missing.stderr, /--sources #2 selects cell \(1, 0\) with no elevation/);
+});
+
+test('indexed inlet lists work for ASCII masks and reject malformed later entries', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'one-row.asc');
+  writeFileSync(path, 'ncols 3\r\nnrows 1\r\nxllcorner 0\r\nyllcorner 0\r\ncellsize 1\r\n1 4 2\r\n');
+  const mask = run(path, '--sources', '0,0;2,0', '--level', '2', '--mask');
+  assert.equal(mask.status, 0, mask.stderr);
+  assert.match(mask.stdout, /\n1 0 1\n$/);
+  for (const entry of ['', '0,5,0', '1e-999,0', '3,0']) {
+    const rejected = run(path, '--sources', `0,0;${entry}`, '--level', '2', '--mask');
+    assert.equal(rejected.status, 2);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /--sources #2.*inside the 3 x 1 grid/);
+  }
+  const conflict = run(path, '--source', '0,0', '--sources', '0,0;2,0', '--level', '2', '--mask');
+  assert.equal(conflict.status, 2);
+  assert.match(conflict.stderr, /choose one source option/);
+});
+
 test('a CSV NoData sentinel cannot make a gap through a ridge', (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));

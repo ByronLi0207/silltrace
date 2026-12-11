@@ -7,6 +7,7 @@ import { MAX_ASCII_BYTES, parseAsciiGrid } from '../src/ascii-grid.mjs';
 import { cellClass, parseGrid, solve, summarize, trace, waterLevelForGrid } from '../src/core.mjs';
 import { decimalKey } from '../src/decimal.mjs';
 import { routeCsv } from '../src/export.mjs';
+import { geoTiffMapUnit } from '../src/geotiff-crs.mjs';
 import { geoTiffMask, geoTiffThresholds } from '../src/geotiff-mask.mjs';
 import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
 import { routeGeoJson } from '../src/route-geojson.mjs';
@@ -36,6 +37,7 @@ Options:
   --nodata <value>   treat this CSV elevation as missing (for example, -9999)
   --route            print the route as CSV instead of the summary
   --mask             print an ESRI ASCII grid of cells connected at --level
+  --sources <LIST>   inlet cells as a quoted list, for example '0,0;4,0', in place of --source
   --source-xy <X,Y>  map coordinates in the DEM CRS, repeatable, in place of --source
   --target-xy <X,Y>  map coordinates in the DEM CRS, in place of --target
   --mask-tif <FILE>  write the connected mask at --level to a new GeoTIFF
@@ -77,7 +79,7 @@ try {
     allowPositionals: true,
     tokens: true,
     options: {
-      source: { type: 'string' }, target: { type: 'string' },
+      source: { type: 'string' }, sources: { type: 'string' }, target: { type: 'string' },
       neighbors: { type: 'string', default: '4' },
       level: { type: 'string' },
       nodata: { type: 'string' },
@@ -117,6 +119,7 @@ for (const { kind, name, value } of tokens) {
   seen.add(name);
 }
 const cellSource = values.source;
+const cellSources = values.sources;
 const coordinates = values['source-xy'];
 const targetCoordinates = values['target-xy'];
 const outputTiff = values['mask-tif'];
@@ -134,7 +137,7 @@ const noTarget = mask || thresholdTiff !== undefined || screening;
 const usesMapCoordinates = Boolean(coordinates) || targetCoordinates !== undefined;
 const needsGeoreferencing = usesMapCoordinates || tiffMask || thresholdTiff !== undefined
   || outputRoute !== undefined || screening;
-if (positionals.length !== 1 || !(cellSource || coordinates)
+if (positionals.length !== 1 || !(cellSource || cellSources !== undefined || coordinates)
     || (!noTarget && !values.target && targetCoordinates === undefined)) {
   if (needsGeoreferencing) {
     fail(`give one raster, --source or --source-xy${noTarget ? '' : ', and --target or --target-xy'}`);
@@ -143,7 +146,9 @@ if (positionals.length !== 1 || !(cellSource || coordinates)
 }
 const geoTiff = /\.tiff?$/i.test(path);
 const ascii = /\.asc$/i.test(path);
-if (coordinates && cellSource !== undefined) fail('choose one source option (--source-xy or --source)');
+if ([cellSource, cellSources, coordinates].filter(value => value !== undefined).length > 1) {
+  fail('choose one source option (--source-xy, --source, or --sources)');
+}
 if (coordinates && !geoTiff && !ascii) fail(`${path}: --source-xy requires a georeferenced GeoTIFF DEM or an ESRI ASCII grid.`);
 if (targetCoordinates !== undefined) {
   if (values.target !== undefined) fail('choose one target option (--target-xy or --target)');
@@ -328,15 +333,22 @@ function mapPoint(text, location) {
 const neighbors = Number(values.neighbors);
 if (neighbors !== 4 && neighbors !== 8) fail('--neighbors must be 4 or 8');
 const sourcePoints = coordinates?.map((xy, index) => mapPoint(xy, `${path}: --source-xy #${index + 1}`));
-const sources = sourcePoints
-  ? sourcePoints.map(point => point.index)
-  : [cell(cellSource, 'source')];
+const sources = sourcePoints?.map(point => point.index) ?? (cellSources === undefined
+  ? [cell(cellSource, 'source')]
+  : cellSources.split(';').map((entry, index) => cell(entry, `sources #${index + 1}`)));
+const listsSources = coordinates !== undefined || cellSources !== undefined;
 const [source] = sources;
 let target = null;
 if (targetCoordinates !== undefined) target = mapPoint(targetCoordinates, `${path}: --target-xy`).index;
 else if (values.target) target = cell(values.target, 'target');
-if (Number.isNaN(grid.elevations[source])) {
+if (cellSources === undefined && Number.isNaN(grid.elevations[source])) {
   fail(`${path}: source cell ${at(source)} has no elevation. Choose a --source cell with an elevation.`, false);
+}
+if (cellSources !== undefined) {
+  const missing = sources.findIndex(index => Number.isNaN(grid.elevations[index]));
+  if (missing !== -1) {
+    fail(`${path}: --sources #${missing + 1} selects cell ${at(sources[missing])} with no elevation. Choose a cell with an elevation.`, false);
+  }
 }
 if (!noTarget && Number.isNaN(grid.elevations[target])) {
   fail(`${path}: target cell ${at(target)} has no elevation. Choose a --target cell with an elevation.`, false);
@@ -438,12 +450,18 @@ if (screening) {
     console.log(`Source cells: ${result.sources.map(at).join(', ')}`);
     console.log(`${counts.connected} ${cells} connected, `
       + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
+    const horizontalUnit = geoTiffMapUnit(georeferencing);
+    if (horizontalUnit && horizontalUnit !== 'degrees') {
+      const area = counts.connected * Math.abs(georeferencing.determinant);
+      const label = Number.isFinite(area) ? `${area} ${horizontalUnit}^2` : 'unavailable (outside numeric range)';
+      console.log(`Connected planimetric area: ${label}`);
+    }
   }
 } else if (values.mask) {
   process.stdout.write(asciiMask(result, level, placement));
 } else if (values.route || outputRoute !== undefined) {
   if (!route) {
-    const from = coordinates ? 'any source' : `source cell ${at(source)}`;
+    const from = listsSources ? 'any source' : `source cell ${at(source)}`;
     fail(`target cell ${at(target)} cannot be reached from ${from}. `
       + 'Choose a --target in the same region of valid cells.', false);
   }
@@ -456,11 +474,11 @@ if (screening) {
   }
 } else if (usesMapCoordinates && !values.details) {
   console.log(route ? `Connects at water level: ${displayedConnectionLevel(route.level)}`
-    : `The target cannot be reached from ${coordinates ? 'any source' : 'the source'} at any water level.`);
+    : `The target cannot be reached from ${listsSources ? 'any source' : 'the source'} at any water level.`);
   if (level !== undefined) printLevelCounts(result, level);
 } else {
   if (!route) {
-    const from = coordinates ? 'any source' : 'the source';
+    const from = listsSources ? 'any source' : 'the source';
     console.log(`The target cannot be reached from ${from} at any water level.`);
   } else {
     console.log(`Connects at water level: ${displayedConnectionLevel(route.level)}`);
@@ -470,7 +488,7 @@ if (screening) {
     console.log(`Route length: ${route.cells.length} cells`);
   }
   console.log(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);
-  const sourceText = coordinates ? `Sources ${result.sources.map(at).join(', ')}` : `Source ${at(source)}`;
+  const sourceText = listsSources ? `Sources ${result.sources.map(at).join(', ')}` : `Source ${at(source)}`;
   console.log(`${sourceText}, target ${at(target)}`);
   if (level === undefined) {
     const missing = grid.elevations.reduce((count, elevation) => count + Number(Number.isNaN(elevation)), 0);

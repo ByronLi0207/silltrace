@@ -8,12 +8,11 @@ Elevation data from the Federal Office of Topography swisstopo. The open governm
 
 ## Prepare the tile
 
-In an empty directory, use `curl` and `uv`. The download is 408,986 bytes. Rasterio rewrites the LZW GeoTIFF with Deflate compression and keeps the elevations and map coordinates.
+Download the 408,986-byte LZW GeoTIFF in an empty directory.
 
 ```sh
 curl -fL -o sihl-source.tif \
   https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2020_2704-1216/swissalti3d_2020_2704-1216_2_2056_5728.tif
-uvx --from rasterio==1.4.4 rio convert --co compress=deflate sihl-source.tif sihl-dem.tif
 ```
 
 ## Run
@@ -21,9 +20,9 @@ uvx --from rasterio==1.4.4 rio convert --co compress=deflate sihl-source.tif sih
 Use Node.js 22 or newer. Start both runs in the same lake cell and use the default rule that cells connect across shared edges.
 
 ```sh
-npx -y github:ByronLi0207/silltrace sihl-dem.tif --source-xy 2704101,1216801 \
+npx -y github:ByronLi0207/silltrace sihl-source.tif --source-xy 2704101,1216801 \
   --level 889.1 --elevation-unit m --vertical-datum LN02 --mask-tif sihl-889-1.tif --details
-npx -y github:ByronLi0207/silltrace sihl-dem.tif --source-xy 2704101,1216801 \
+npx -y github:ByronLi0207/silltrace sihl-source.tif --source-xy 2704101,1216801 \
   --level 890.1 --elevation-unit m --vertical-datum LN02 --mask-tif sihl-890-1.tif --details
 ```
 
@@ -32,17 +31,19 @@ npx -y github:ByronLi0207/silltrace sihl-dem.tif --source-xy 2704101,1216801 \
 Grid: 500 x 500 cells, 4 neighbors
 Source cells: (50, 99)
 173754 cells connected, 7520 low but isolated, 68726 above the water, 0 missing elevation
+Connected planimetric area: 695016 m^2
 193658 cells connected at water level 890.1. Wrote sihl-890-1.tif.
 Grid: 500 x 500 cells, 4 neighbors
 Source cells: (50, 99)
 193658 cells connected, 72 low but isolated, 56270 above the water, 0 missing elevation
+Connected planimetric area: 774632 m^2
 ```
 
 The `Source cells` line uses zero-based `(column, row)` coordinates.
 
 ## Read the maps
 
-Each GeoTIFF marks connected cells with 1 and other cells on this tile with 0. Subtract the lower-level map from the higher-level map in a GIS to see the added area. The higher level connects 19,904 more cells. At 4 square metres per cell, that is about 8.0 hectares within this tile.
+Each GeoTIFF marks connected cells with 1 and other cells on this tile with 0. Subtract the areas in the summaries to get the gain of 79,616 square metres within this tile. To map the gained cells, subtract the lower-level mask from the higher-level mask in a GIS.
 
 ## Limits
 

@@ -1,4 +1,5 @@
 import { cellClass, waterLevelForGrid } from './core.mjs';
+import { decimalKey } from './decimal.mjs';
 import { mapToCell } from './geotiff.mjs';
 import { geoTiffEpsg, geoTiffHasNonProjectedMetres, geoTiffMapUnit } from './geotiff-crs.mjs';
 
@@ -36,17 +37,21 @@ function* csvRecords(text, path) {
   }
 }
 
-function coordinate(field, location, unit) {
+function coordinate(field, location, unit, allowGrouping) {
   const trimmed = field.trim();
   if (!trimmed) {
     throw new Error(`${location}: coordinate is blank. Enter the coordinate in ${unit} in the DEM CRS.`);
   }
-  const value = THOUSANDS.test(trimmed) ? trimmed.replaceAll(',', '') : trimmed;
-  if (!DECIMAL.test(value) || !Number.isFinite(Number(value))) {
-    throw new Error(`${location}: use a finite number in ${unit} with a decimal point. `
-      + 'Quote values with thousands separators, as in "1,250.5".');
+  const value = allowGrouping && THOUSANDS.test(trimmed) ? trimmed.replaceAll(',', '') : trimmed;
+  const number = Number(value);
+  if (!DECIMAL.test(value) || !Number.isFinite(number)) {
+    const groupingHint = allowGrouping ? ' Quote values with thousands separators, as in "1,250.5".' : '';
+    throw new Error(`${location}: use a finite number in ${unit} with a decimal point.${groupingHint}`);
   }
-  return Number(value);
+  if (number === 0 && decimalKey(value) !== '0') {
+    throw new Error(`${location}: coordinate is too small to represent. Enter the coordinate in ${unit} in the DEM CRS.`);
+  }
+  return number;
 }
 
 export function screeningMapUnit(georeferencing, path) {
@@ -84,17 +89,22 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
   const axes = [['easting', xName], ['northing', yName]];
   const namedColumns = axes.map(([axis]) => names.findIndex(field => field === axis || field.startsWith(`${axis}_`)));
   const pointColumns = ['point_x', 'point_y'].map(name => columns.get(name));
+  const geometryColumns = ['x', 'y'].map(name => columns.get(name));
   // Keep explicit coordinate fields together, including when a header has the wrong unit.
-  const usePointPair = namedColumns.every(index => index < 0) && pointColumns.every(index => index !== undefined);
-  const [xColumn, yColumn] = usePointPair ? pointColumns : axes.map(([, name], index) => {
+  const hasNamedAxes = namedColumns.some(index => index >= 0);
+  const usePointPair = !hasNamedAxes && pointColumns.every(index => index !== undefined);
+  const useGeometryPair = !hasNamedAxes && pointColumns.every(index => index === undefined)
+    && geometryColumns.every(index => index !== undefined);
+  const aliasColumns = usePointPair ? pointColumns : useGeometryPair ? geometryColumns : null;
+  const [xColumn, yColumn] = aliasColumns ?? axes.map(([, name], index) => {
     const exact = columns.get(name.toLowerCase());
     if (exact !== undefined) return exact;
     const other = namedColumns[index];
     const column = other < 0 ? names.length + 1 : other + 1;
     throw new Error(`${path}: line ${header.line}, column ${column}: add a ${name} column with coordinates in ${unit} in the DEM CRS.`);
   });
-  const xLabel = usePointPair ? header.fields[xColumn].trim() : xName;
-  const yLabel = usePointPair ? header.fields[yColumn].trim() : yName;
+  const xLabel = aliasColumns ? header.fields[xColumn].trim() : xName;
+  const yLabel = aliasColumns ? header.fields[yColumn].trim() : yName;
 
   const ids = new Set();
   const assets = [];
@@ -121,8 +131,8 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
     ids.add(id);
     assets.push({
       id,
-      x: coordinate(fields[xColumn], `${location(xColumn)} (${xLabel})`, unit),
-      y: coordinate(fields[yColumn], `${location(yColumn)} (${yLabel})`, unit),
+      x: coordinate(fields[xColumn], `${location(xColumn)} (${xLabel})`, unit, !useGeometryPair),
+      y: coordinate(fields[yColumn], `${location(yColumn)} (${yLabel})`, unit, !useGeometryPair),
       type: fields[typeColumn] ?? '',
       date: fields[dateColumn] ?? '',
       ...(dispatch && { dispatchFields: dispatchColumns.map(index => fields[index] ?? '') }),

@@ -205,6 +205,20 @@ test('the CLI screens the same asset at each water level and writes CSV or Markd
   assert.equal(readFileSync(csv, 'utf8'), csvText);
 });
 
+test('the CLI screens an unmodified GDAL point CSV export', (t) => {
+  const directory = scratch(t);
+  const assets = join(directory, 'plots.csv');
+  const output = join(directory, 'field.csv');
+  writeFileSync(assets, '\uFEFFX,Y,asset_id,reach_id\r\n608467.5,5442087.5,"00002",West\r\n608497.5,5442072.5,"00003",East\r\n');
+  const report = run(twoInlets, '--source-xy', '608452.5,5442087.5', '--source-xy', '608502.5,5442082.5',
+    '--assets', assets, '--levels', '2.9,3.2', '--elevation-unit', 'm', '--vertical-datum', 'Example datum',
+    '--dispatch', '--report', output);
+  assert.equal(report.status, 0, report.stderr);
+  assert.match(report.stdout, /^2 of 2 assets newly connected between 2\.9 and 3\.2 m\./);
+  assert.equal(readFileSync(output, 'utf8'), '\uFEFFAsset ID,Reach ID,First connection level\r\n'
+    + '00003,East,3.0399999618530273\r\n00002,West,3.140000104904175\r\n');
+});
+
 test('the CLI screens original Luling coordinates in US survey feet', (t) => {
   const directory = scratch(t);
   const assets = join(directory, 'assets.csv');
@@ -336,12 +350,76 @@ test('repeated grid sources are rejected before a GeoTIFF mask is written', (t) 
   assert.equal(existsSync(output), false);
 });
 
-test('GeoTIFF mask details report all four cell classes', (t) => {
+test('GeoTIFF mask details report all four cell classes and the projected area', (t) => {
   const output = join(scratch(t), 'indexed.tif');
   const { status, stdout, stderr } = run(twoInlets, '--source', '1,1',
     '--level', '3.2', '--mask-tif', output, '--details');
   assert.equal(status, 0, stderr);
   assert.match(stdout, /^19 cells connected, 19 low but isolated, 49 above the water, 1 missing elevation$/m);
+  assert.match(stdout, /^Connected planimetric area: 475 m\^2$/m);
+});
+
+test('mask details use survey feet for horizontal area even when elevations are labelled in metres', (t) => {
+  const output = join(scratch(t), 'survey-feet.tif');
+  const { status, stdout, stderr } = run(luling, '--source-xy', '3623773,507375',
+    '--level', '0.9', '--elevation-unit', 'm', '--mask-tif', output, '--details');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^192 cells connected at water level 0\.9\./);
+  assert.match(stdout, /^Connected planimetric area: 768 US survey ft\^2$/m);
+});
+
+test('mask details omit area for geographic rasters and rasters without an embedded CRS', (t) => {
+  const directory = scratch(t);
+  const { bytes, tags } = tiff(drainage);
+  const keys = tags.get(34735);
+  for (let offset = 8; offset < keys.payload.length; offset += 8) {
+    const id = keys.payload.readUInt16LE(offset);
+    if (id === 1024) keys.payload.writeUInt16LE(2, offset + 6);
+    if (id === 3072) {
+      keys.payload.writeUInt16LE(2048, offset);
+      keys.payload.writeUInt16LE(4326, offset + 6);
+    }
+    if (id === 3076) {
+      keys.payload.writeUInt16LE(2054, offset);
+      keys.payload.writeUInt16LE(9102, offset + 6);
+    }
+  }
+  const scale = tags.get(33550).payload;
+  scale.writeDoubleLE(0.002, 0);
+  scale.writeDoubleLE(0.003, 8);
+  const tie = tags.get(33922).payload;
+  tie.writeDoubleLE(-122, 24);
+  tie.writeDoubleLE(49, 32);
+  const geographic = join(directory, 'geographic.tif');
+  writeFileSync(geographic, bytes);
+
+  const withoutCrs = join(directory, 'without-crs.tif');
+  bytes.writeUInt16LE(34734, keys.entry);
+  writeFileSync(withoutCrs, bytes);
+  for (const [index, input] of [geographic, withoutCrs].entries()) {
+    const output = join(directory, `mask-${index}.tif`);
+    const { status, stdout, stderr } = run(input, '--source', '0,0', '--level', '1203',
+      '--elevation-unit', 'm', '--mask-tif', output, '--details');
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^6 cells connected at water level 1203\./);
+    assert.doesNotMatch(stdout, /planimetric area/);
+  }
+});
+
+test('mask details flag an unrepresentable area and still write the mask', (t) => {
+  const directory = scratch(t);
+  const input = join(directory, 'huge-cells.tif');
+  const output = join(directory, 'mask.tif');
+  const { bytes, tags } = tiff(drainage);
+  const scale = tags.get(33550).payload;
+  scale.writeDoubleLE(1e154, 0);
+  scale.writeDoubleLE(1e154, 8);
+  writeFileSync(input, bytes);
+
+  const { status, stdout, stderr } = run(input, '--source', '0,0', '--level', '1203', '--mask-tif', output, '--details');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^Connected planimetric area: unavailable \(outside numeric range\)$/m);
+  assert.equal(readMask(output).flat().filter(value => value === 1).length, 6);
 });
 
 test('map summaries report the target state and grid counts at the requested level', () => {
@@ -533,9 +611,10 @@ test('a rotated raster locates a map-coordinate source and preserves the affine 
   writeFileSync(rotated, Buffer.concat([bytes, Buffer.alloc(1), transform]));
 
   // The center of the bottom right cell is (608465.5, 5442089.25).
-  const { status, stderr } = run(rotated, '--source-xy', '608465.5,5442089.25',
-    '--level', '1201', '--mask-tif', output);
+  const { status, stdout, stderr } = run(rotated, '--source-xy', '608465.5,5442089.25',
+    '--level', '1201', '--mask-tif', output, '--details');
   assert.equal(status, 0, stderr);
+  assert.match(stdout, /^Connected planimetric area: 6\.5 m\^2$/m);
   assertRegistration(rotated, output);
   assert.deepEqual(readMask(output), [
     [0, 0, 0, 0, 0, 0],

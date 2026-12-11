@@ -29,6 +29,24 @@ The terminal summary rounds the connection level and target elevation to three d
 
 A target with no elevation exits with status `2` for both the summary and `--route`.
 
+### Check two inlets by grid cell
+
+When a survey grid has several inlets, give their zero-based cells as one quoted list with `--sources`. The counts cover cells reached from any listed inlet, and `--route` starts at the inlet with the first connection to the target.
+
+```sh
+cat > turnout-survey.csv <<'CSV'
+10.2,10.4,11.7,10.5,10.1
+10.3,10.6,11.4,10.4,10.3
+10.5,10.7,11.6,10.2,10.4
+CSV
+node bin/silltrace.mjs turnout-survey.csv --sources '0,0;4,0' --target 3,2 --level 10.6
+```
+
+```text
+Connects at water level: 10.4
+At water level 10.6: 11 cells connected, 0 low but isolated, 4 above the water, 0 missing elevation
+```
+
 ### Let water cross cell corners
 
 ```sh
@@ -204,6 +222,8 @@ The output has one Float32 band. Connected cells are 1 and other valid cells are
 
 Use `--details` to see the source cells and class counts. This example selects one inlet by column and row. Choose a new mask path with no matching `.aux.xml` or `.msk` file.
 
+For a projected DEM tagged in metres, international feet, or US survey feet, `--details` also reports the connected area in square map units based on the affine transform. Compare the two areas in the [Sihlsee example](case-sihlsee.md#run).
+
 ```sh
 node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-tif indexed.tif --details
 ```
@@ -308,6 +328,18 @@ node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 \
 
 ```text
 6 assets screened at 2 water levels. Wrote park-screening.csv.
+```
+
+For a [GDAL point CSV export](https://gdal.org/en/stable/drivers/vector/csv.html#layer-creation-options) with `GEOMETRY=AS_XY`, export in the DEM CRS and keep a unique asset ID. The `X,Y` pair is read only when easting, northing, `POINT_X` and `POINT_Y` are absent. Use decimal points and leave out digit grouping in `X,Y`.
+
+```sh
+node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 \
+  --source-xy 608502.5,5442082.5 --assets examples/wetland-plots.csv --levels 2.9,3.2 \
+  --elevation-unit m --vertical-datum 'Example datum' --report wetland-screening.csv
+```
+
+```text
+6 assets screened at 2 water levels. Wrote wetland-screening.csv.
 ```
 
 ### Join screening results in QGIS
