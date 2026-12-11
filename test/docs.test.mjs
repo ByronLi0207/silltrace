@@ -11,6 +11,11 @@ test('the README GeoTIFF requirements link opens the input requirements', () => 
   assert.match(guide, /^## GeoTIFF requirements\r?$/m);
 });
 
+test('the README command for your own grid includes both route endpoints', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.match(readme, /`npx -y github:[^`\s]+ grid\.csv --source \d+,\d+ --target \d+,\d+`/);
+});
+
 const sihlsee = readFileSync(new URL('../docs/case-sihlsee.md', import.meta.url), 'utf8');
 
 test('the Sihlsee case explains the source cell coordinate order', () => {

@@ -10,7 +10,7 @@ The [browser guide](docs/usage.md#use-the-browser-workbench) shows how to import
 
 ## Command line
 
-Needs Node.js 22 or newer. With your own grid, pass its path to `npx github:ByronLi0207/silltrace`. To run the examples below, first clone the repository for the sample files and run the remaining commands from its root.
+Needs Node.js 22+. Try `npx -y github:ByronLi0207/silltrace grid.csv --source 0,0 --target 1,1` with your grid. Use zero-based `column,row` coordinates. Clone the repository for the bundled examples.
 
 ```sh
 git clone https://github.com/ByronLi0207/silltrace.git

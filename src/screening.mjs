@@ -38,6 +38,9 @@ function* csvRecords(text, path) {
 
 function coordinate(field, location, unit) {
   const trimmed = field.trim();
+  if (!trimmed) {
+    throw new Error(`${location}: coordinate is blank. Enter the coordinate in ${unit} in the DEM CRS.`);
+  }
   const value = THOUSANDS.test(trimmed) ? trimmed.replaceAll(',', '') : trimmed;
   if (!DECIMAL.test(value) || !Number.isFinite(Number(value))) {
     throw new Error(`${location}: use a finite number in ${unit} with a decimal point. `

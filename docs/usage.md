@@ -279,7 +279,7 @@ Use `--report screening-levels.md` for Markdown. It shows ground elevations and 
 | DEMO-02 | 1201 | 1204 | 1203 | Low but isolated |
 | DEMO-02 | 1201 | 1204 | 1204 | Connected |
 
-Give each asset a unique `asset_id`. For a DEM in metres, use `easting_m` and `northing_m` in the DEM's projected CRS. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The CSV copies `asset_type` as text. It labels `survey_date` as `Survey date` and `inspection_date` as `Inspection date`. If both date columns are present, it uses `survey_date`.
+Give each asset a unique `asset_id`. For metre coordinates, use `easting_m` and `northing_m` in the DEM's projected CRS. Headers such as `Asset ID`, `Easting (m)`, and `Northing (m)` also work. Header case and surrounding spaces are ignored. The UTF-8 CSV can have a BOM and blank lines. Quote coordinates with thousands separators and use a decimal point. The report copies `asset_type` and dates as text, so `10/12/2026` keeps its original format. It labels `survey_date` as `Survey date` and `inspection_date` as `Inspection date`. If both date columns are present, it uses `survey_date`.
 
 Silltrace rejects asset IDs that start with `=`, `+`, `-`, or `@` or their full-width forms, even after leading spaces. A spreadsheet can read these IDs as formulas. The error gives the CSV line and column.
 
@@ -408,7 +408,7 @@ Open `jan-inspection.gpkg` in QGIS and load `dispatch` and `coverage_review`. Bo
 | 00005 | EX-WO-2701-0005 | 1040 | EX-K01 | First connects at 1.028 |
 | 00001 | EX-WO-2701-0001 | 1000 | EX-K01 | Missing elevation |
 
-For your own job, use the original inventory and both unedited report CSVs. Give the projected EPSG code of the inventory coordinates. Use `easting_m` and `northing_m` for metres, or `easting_ftUS` and `northing_ftUS` for US survey feet. Copy the water levels, elevation unit, and vertical datum from the screening run. Add the DEM name, inlet coordinates, and neighbor rule to record them in the map. Repeat `--source-xy` for multiple inlets.
+For your own job, use the original inventory and both unedited report CSVs. Unnamed columns at the right edge of the inventory can be left in place if all their cells are blank. Give the projected EPSG code of the inventory coordinates. Use `easting_m` and `northing_m` for metres, or `easting_ftUS` and `northing_ftUS` for US survey feet. Copy the water levels, elevation unit, and vertical datum from the screening run. Add the DEM name, inlet coordinates, and neighbor rule to record them in the map. Repeat `--source-xy` for multiple inlets.
 
 ## Map a dispatch list in QGIS
 

@@ -148,6 +148,30 @@ class MapInspectionTest(unittest.TestCase):
         self.assertIn("projected", result.stderr)
         self.assertFalse(self.output.exists())
 
+    def test_maps_inventory_with_empty_trailing_spreadsheet_columns(self):
+        self.write(ASSETS, 'Asset ID,Easting (m),Northing (m),Inspection Date,Work Order,Access Road,, \r\n'
+                   '00001,"500,009","5,449,995",10/12/2026,001241,"North gate, east side",,\r\n'
+                   '00002,500011,5449995,,001263,Service Lane,,\r\n')
+        self.assert_success(self.make_map(crs="EPSG:26910"))
+
+        with fiona.open(self.output, layer="dispatch") as layer:
+            [point] = layer
+            self.assertEqual(point.geometry.coordinates, (500009, 5449995))
+            self.assertEqual(dict(point.properties), {
+                "Asset ID": "00001", "Easting (m)": "500,009", "Northing (m)": "5,449,995",
+                "Inspection Date": "10/12/2026", "Work Order": "001241", "Access Road": "North gate, east side",
+                "First connection level": 1.025,
+            })
+
+    def test_names_populated_trailing_inventory_column_in_error(self):
+        self.write(ASSETS, ASSET_HEADER.rstrip("\n") + ",\r\n"
+                   + ASSET_ONE.rstrip("\n") + ",Field annotation\r\n")
+        result = self.make_map()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("assets.csv: line 2, column 9", result.stderr)
+        self.assertIn("give this column a header or clear its values", result.stderr)
+        self.assertFalse(self.output.exists())
+
     def test_invalid_csv_reports_location_and_leaves_no_map(self):
         cases = [
             (ASSETS, ASSET_HEADER + ASSET_ONE + ASSET_ONE, 3, 1, r"duplicate|twice"),

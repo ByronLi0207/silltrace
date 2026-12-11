@@ -66,10 +66,14 @@ def name_key(header):
     return re.sub(r"[()\s_]+", "_", header.strip().lower()).strip("_")
 
 
-def read_table(path, required):
+def read_table(path, required, *, allow_blank_tail=False):
     records = csv_records(path)
     line, headers = next(records, (1, []))
     headers = [header.strip() for header in headers]
+    width = len(headers)
+    if allow_blank_tail:
+        while headers and not headers[-1]:
+            headers.pop()
     columns = {}
     for index, header in enumerate(headers):
         key = name_key(header)
@@ -85,9 +89,14 @@ def read_table(path, required):
     rows = {}
     id_column = columns["asset_id"]
     for line, fields in records:
-        if len(fields) != len(headers):
-            location = csv_location(path, line, min(len(fields), len(headers)) + 1)
+        if len(fields) != width:
+            location = csv_location(path, line, min(len(fields), width) + 1)
             raise ValueError(f"{location}: give one field per header. Quote values with commas.")
+        for index in range(len(headers), width):
+            if fields[index].strip():
+                location = csv_location(path, line, index + 1)
+                raise ValueError(f"{location}: give this column a header or clear its values.")
+        del fields[len(headers):]
         asset_id = fields[id_column]
         if not asset_id.strip() or asset_id in rows:
             location = csv_location(path, line, id_column + 1)
@@ -125,7 +134,7 @@ def map_crs(label):
 
 def inventory(path, suffix, unit):
     x_header, y_header = f"easting_{suffix}", f"northing_{suffix}"
-    headers, columns, rows = read_table(path, ("asset_id", x_header, y_header))
+    headers, columns, rows = read_table(path, ("asset_id", x_header, y_header), allow_blank_tail=True)
     axes = [columns[name_key(header)] for header in (x_header, y_header)]
     points = {}
     for asset_id, (line, fields) in rows.items():

@@ -39,6 +39,13 @@ test('asset CSV errors locate the field and say how to repair it', () => {
   }
 });
 
+test('a blank coordinate asks for a value in the DEM CRS', () => {
+  const text = '\uFEFFAsset ID,Easting (m),Northing (m),Inspection Date,\r\n'
+    + '00023,"500,009",,10/12/2026,\r\n';
+  assert.throws(() => parseAssets(text, 'assets.csv'),
+    /assets\.csv: line 2, column 3 \(northing_m\): coordinate is blank\. Enter the coordinate in metres in the DEM CRS\./);
+});
+
 test('screening reports sources, units and hand-checked asset thresholds', () => {
   const grid = parseGrid('1,6,2,NA\n2,5,2,NA\n3,4,3,8');
   const result = solve(grid, [0]);
