@@ -401,7 +401,8 @@ if (screening) {
   if (values.details) {
     console.log(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);
     console.log(`Source cells: ${result.sources.map(at).join(', ')}`);
-    console.log(`${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
+    console.log(`${counts.connected} ${cells} connected, `
+      + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
   }
 } else if (values.mask) {
   process.stdout.write(asciiMask(result, level, placement));

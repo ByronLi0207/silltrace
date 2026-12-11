@@ -289,6 +289,14 @@ test('repeated grid sources are rejected before a GeoTIFF mask is written', (t) 
   assert.equal(existsSync(output), false);
 });
 
+test('GeoTIFF mask details report all four cell classes', (t) => {
+  const output = join(scratch(t), 'indexed.tif');
+  const { status, stdout, stderr } = run(twoInlets, '--source', '1,1',
+    '--level', '3.2', '--mask-tif', output, '--details');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^19 cells connected, 19 low but isolated, 49 above the water, 1 missing elevation$/m);
+});
+
 test('map summaries report the target state and grid counts at the requested level', () => {
   const args = [drainage, '--source-xy', '608451,5442099', '--target', '4,3'];
   const summary = run(...args, '--level', '1203');
