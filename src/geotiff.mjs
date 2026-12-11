@@ -1,8 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { cellClass, createGrid, MAX_DIMENSION } from './core.mjs';
+import { cellClass, createGrid } from './core.mjs';
 
 const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_CELLS = 4_000_000;
+const MAX_DIMENSION = 10_000;
 const ASCII_NO_DATA = -9999;
 const TAG = {
   subfileType: 254, width: 256, height: 257, bits: 258, compression: 259,
@@ -327,10 +329,13 @@ export function readGeoTiff(path, needsPlacement, needsGeoreferencing = false) {
   if (!width || !height || width > MAX_DIMENSION || height > MAX_DIMENSION) {
     throw new Error(`Crop the GeoTIFF to ${MAX_DIMENSION} pixels per side or fewer.`);
   }
+  if (width * height > MAX_CELLS) {
+    throw new Error(`Crop the GeoTIFF to ${MAX_CELLS} cells or fewer.`);
+  }
   checkImageDirectories(bytes, directory, offset, littleEndian);
   const placement = needsPlacement ? asciiPlacement(directory, height) : null;
   const georeferencing = needsGeoreferencing ? readGeoreferencing(directory, littleEndian) : null;
-  const grid = createGrid(width, height, readSamples(bytes, directory, littleEndian, width, height), MAX_DIMENSION ** 2);
+  const grid = createGrid(width, height, readSamples(bytes, directory, littleEndian, width, height), MAX_CELLS, MAX_DIMENSION);
   return { grid, placement, georeferencing };
 }
 

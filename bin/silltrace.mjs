@@ -2,12 +2,13 @@
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { parseArgs } from 'node:util';
+import packageInfo from '../package.json' with { type: 'json' };
 import { cellClass, parseGrid, solve, summarize, trace } from '../src/core.mjs';
 import { routeCsv } from '../src/export.mjs';
 import { geoTiffMask, geoTiffThresholds } from '../src/geotiff-mask.mjs';
 import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
 import { routeGeoJson } from '../src/route-geojson.mjs';
-import { parseAssets, screeningMapUnit, screeningReport } from '../src/screening.mjs';
+import { dispatchReport, parseAssets, screeningMapUnit, screeningReport } from '../src/screening.mjs';
 
 process.stdout.on('error', (error) => {
   if (error.code !== 'EPIPE') throw error;
@@ -20,6 +21,7 @@ const usage = `Usage:
   silltrace GRID.tif --source-xy X,Y --level VALUE --mask-tif FILE [options]
   silltrace GRID.tif --source-xy X,Y --threshold-tif FILE [options]
   silltrace GRID.tif --source-xy X,Y --assets FILE --levels V1,V2 --report FILE [options]
+  silltrace GRID.tif --source-xy X,Y --assets FILE --levels BASELINE,TARGET --dispatch --report FILE [options]
 
 GRID is a headerless elevation CSV or a single-band GeoTIFF (.tif or .tiff).
 Columns and rows are counted from zero, starting at the top left.
@@ -37,6 +39,7 @@ Options:
   --assets <FILE>  read facility IDs and DEM coordinates in metres or US survey feet from a CSV
   --levels <V1,V2>  screen facilities at these comma-separated water levels
   --report <FILE>  write the facility report as .csv or .md
+  --dispatch        report only facilities that first connect above the baseline and at or below the target
   --elevation-unit <TEXT>  label the vertical unit, for example m or ft
   --vertical-datum <TEXT>  label the elevation reference, for example "NAVD 88"
   --details          show grid and cell counts for a GeoTIFF mask or map-coordinate summary
@@ -79,6 +82,7 @@ try {
       'threshold-tif': { type: 'string' },
       'route-geojson': { type: 'string' },
       assets: { type: 'string' }, levels: { type: 'string' }, report: { type: 'string' },
+      dispatch: { type: 'boolean', default: false },
       'elevation-unit': { type: 'string' }, 'vertical-datum': { type: 'string' },
       details: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
@@ -114,7 +118,8 @@ const thresholdTiff = values['threshold-tif'];
 const outputRoute = values['route-geojson'];
 const assetsPath = values.assets;
 const reportPath = values.report;
-const screening = assetsPath !== undefined || reportPath !== undefined;
+const dispatch = values.dispatch;
+const screening = dispatch || assetsPath !== undefined || reportPath !== undefined;
 const noTarget = mask || thresholdTiff !== undefined || screening;
 const usesMapCoordinates = Boolean(coordinates) || targetCoordinates !== undefined;
 const needsGeoreferencing = usesMapCoordinates || tiffMask || thresholdTiff !== undefined
@@ -176,6 +181,9 @@ if (screening) {
   reportFormat = extname(reportPath).slice(1).toLowerCase();
   if (reportFormat !== 'csv' && reportFormat !== 'md') fail('--report needs a new .csv or .md file.');
   if (!elevationUnit || !verticalDatum) fail('--assets requires --elevation-unit and --vertical-datum.');
+  if (dispatch && (values.levels === undefined || level !== undefined)) {
+    fail('Use --dispatch with --levels BASELINE,TARGET. Leave out --level.');
+  }
   if ((values.levels === undefined) === (level === undefined)) {
     fail('Give one --level VALUE or --levels V1,V2 for --assets.');
   }
@@ -185,7 +193,13 @@ if (screening) {
     const fields = values.levels.split(',').map(field => field.trim());
     reportLevels = fields.map(Number);
     if (fields.some(field => !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(field))
-        || !reportLevels.every(Number.isFinite) || new Set(reportLevels).size !== reportLevels.length) {
+        || !reportLevels.every(Number.isFinite)) {
+      fail('--levels needs distinct comma-separated numbers with decimal points, as in 3.5,4.');
+    }
+    if (dispatch && (reportLevels.length !== 2 || reportLevels[0] >= reportLevels[1])) {
+      fail('--dispatch needs two ascending water levels. Give --levels BASELINE,TARGET with the lower level first.');
+    }
+    if (new Set(reportLevels).size !== reportLevels.length) {
       fail('--levels needs distinct comma-separated numbers with decimal points, as in 3.5,4.');
     }
   }
@@ -207,7 +221,7 @@ let facilityInput, mapUnit;
 if (screening) {
   try {
     mapUnit = screeningMapUnit(georeferencing, path);
-    facilityInput = parseAssets(readFileSync(assetsPath, 'utf8'), assetsPath, mapUnit);
+    facilityInput = parseAssets(readFileSync(assetsPath, 'utf8'), assetsPath, mapUnit, { dispatch });
   } catch (error) {
     fail(error.code ? `cannot read ${assetsPath}. Give a readable CSV file. ${error.message}` : error.message, false);
   }
@@ -331,21 +345,32 @@ function writeOutput(output, option, type, content, raster = false) {
 }
 
 if (screening) {
-  let report;
+  let report, summary;
+  const { length } = facilityInput.assets;
+  const count = `${length} ${length === 1 ? 'asset' : 'assets'}`;
   try {
-    report = screeningReport(facilityInput, result, georeferencing, {
+    const options = {
       ...parameters, mapUnit, levels: reportLevels, format: reportFormat,
       sourceCoordinates: sourcePoints.map(point => point.xy),
-    });
+    };
+    if (dispatch) {
+      const [baseline, target] = reportLevels;
+      const output = dispatchReport(facilityInput, result, georeferencing, {
+        ...options, baseline, target, assetFile: basename(assetsPath), version: packageInfo.version,
+      });
+      report = output.text;
+      summary = `${output.count} of ${count} newly connected between ${baseline} and ${target} ${elevationUnit}.`;
+    } else {
+      report = screeningReport(facilityInput, result, georeferencing, options);
+      const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
+        : `${reportLevels.length} water levels`;
+      summary = `${count} screened at ${waterLevels}.`;
+    }
   } catch (error) {
     fail(error.message, false);
   }
   writeOutput(reportPath, 'report', 'report', () => report);
-  const { length } = facilityInput.assets;
-  const count = `${length} ${length === 1 ? 'asset' : 'assets'}`;
-  const waterLevels = reportLevels.length === 1 ? `${reportLevels[0]} ${elevationUnit}`
-    : `${reportLevels.length} water levels`;
-  console.log(`${count} screened at ${waterLevels}. Wrote ${reportPath}.`);
+  console.log(`${summary} Wrote ${reportPath}.`);
 } else if (thresholdTiff !== undefined) {
   writeOutput(thresholdTiff, 'threshold-tif', 'GeoTIFF',
     () => geoTiffThresholds(result, georeferencing, parameters), true);

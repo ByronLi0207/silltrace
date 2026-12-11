@@ -10,6 +10,9 @@ const STATUS = {
   connected: 'Connected', isolated: 'Low but isolated', above: 'Above the water',
   missing: 'Missing elevation', outside: 'Outside the DEM',
 };
+const DISPATCH_FIELDS = [
+  ['crew', 'Crew'], ['reach_id', 'Reach ID'], ['access_road', 'Access road'], ['work_order', 'Work order'],
+];
 
 function* csvRecords(text, path) {
   const field = /(?:[ \t]*"((?:[^"]|"")*)"[ \t]*|([^",\r\n]*))(,|\r\n|\n|\r|$)/y;
@@ -52,7 +55,7 @@ export function screeningMapUnit(georeferencing, path) {
     + 'For other units, reproject the DEM and the asset coordinates.');
 }
 
-export function parseAssets(text, path, mapUnit = 'm') {
+export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}) {
   const suffix = mapUnit === 'm' ? 'm' : 'ftUS';
   const unit = mapUnit === 'm' ? 'metres' : mapUnit;
   const xName = `easting_${suffix}`;
@@ -89,6 +92,7 @@ export function parseAssets(text, path, mapUnit = 'm') {
   const usesInspectionDate = !columns.has('survey_date') && columns.has('inspection_date');
   const dateColumn = columns.get(usesInspectionDate ? 'inspection_date' : 'survey_date');
   const dateLabel = usesInspectionDate ? 'Inspection date' : 'Survey date';
+  const dispatchColumns = dispatch ? DISPATCH_FIELDS.map(([name]) => columns.get(name)) : [];
   for (const { fields, line } of records) {
     const location = column => `${path}: line ${line}, column ${column + 1}`;
     if (fields.length < names.length) {
@@ -111,6 +115,7 @@ export function parseAssets(text, path, mapUnit = 'm') {
       y: coordinate(fields[yColumn], `${location(yColumn)} (${yName})`, unit),
       type: fields[typeColumn] ?? '',
       date: fields[dateColumn] ?? '',
+      ...(dispatch && { dispatchFields: dispatchColumns.map(index => fields[index] ?? '') }),
     });
   }
   if (!assets.length) throw new Error(`${path}: line ${header.line + 1}, column 1: add at least one asset.`);
@@ -129,6 +134,11 @@ function markdownField(value) {
 
 function displayedElevation(value) {
   return value === '' ? value : Number(value.toFixed(3));
+}
+
+function assetIndex({ x, y }, { width, height }, georeferencing) {
+  const [column, row] = mapToCell(georeferencing, x, y);
+  return column >= 0 && column < width && row >= 0 && row < height ? row * width + column : -1;
 }
 
 function formatReport(rows, parameters, { format, mapUnit, dateLabel, levels, elevationUnit }) {
@@ -171,7 +181,7 @@ export function screeningReport({ assets, dateLabel }, result, georeferencing, o
     mapUnit = screeningMapUnit(georeferencing, demPath) } = options;
   const epsg = geoTiffEpsg(georeferencing);
   const crs = epsg ? `EPSG:${epsg}` : 'See DEM';
-  const { grid: { width, height, elevations }, levels: thresholds, neighbors } = result;
+  const { grid, levels: thresholds, neighbors } = result;
   const sources = sourceCoordinates.map(pair => pair.join(',')).join(' / ');
   const parameters = [
     ['Elevation unit', elevationUnit], ['Vertical datum', verticalDatum], ['Neighbors', neighbors],
@@ -179,17 +189,63 @@ export function screeningReport({ assets, dateLabel }, result, georeferencing, o
   ];
   const rows = [];
   for (const { id, type, date, x, y } of assets) {
-    const [column, row] = mapToCell(georeferencing, x, y);
-    const inside = column >= 0 && column < width && row >= 0 && row < height;
-    const index = inside ? row * width + column : -1;
-    const z = elevations[index];
+    const index = assetIndex({ x, y }, grid, georeferencing);
+    const z = grid.elevations[index];
     const threshold = thresholds[index];
     const asset = { id, type, date, x, y, ground: Number.isFinite(z) ? z : '',
       threshold: Number.isFinite(threshold) ? threshold : '' };
     for (const level of levels) {
-      const status = inside ? cellClass(z, threshold, level) : 'outside';
+      const status = index === -1 ? 'outside' : cellClass(z, threshold, level);
       rows.push({ ...asset, level, status: STATUS[status] });
     }
   }
   return formatReport(rows, parameters, { format, mapUnit, dateLabel, levels, elevationUnit });
+}
+
+function dispatchOrder([leftId, leftCrew, leftReach], [rightId, rightCrew, rightReach]) {
+  for (const [left, right] of [[leftCrew, rightCrew], [leftReach, rightReach], [leftId, rightId]]) {
+    const a = left.trim();
+    const b = right.trim();
+    if (a === b) continue;
+    if (!a) return 1;
+    if (!b) return -1;
+    return a < b ? -1 : 1;
+  }
+  return 0;
+}
+
+export function dispatchReport({ assets }, result, georeferencing, options) {
+  const { baseline, target, elevationUnit, verticalDatum, sourceCoordinates, dem, assetFile,
+    version, mapUnit, format } = options;
+  const rows = [];
+  for (const asset of assets) {
+    const threshold = result.levels[assetIndex(asset, result.grid, georeferencing)];
+    if (threshold > baseline && threshold <= target) rows.push([asset.id, ...asset.dispatchFields, threshold]);
+  }
+  rows.sort(dispatchOrder);
+  const epsg = geoTiffEpsg(georeferencing);
+  const metadata = [
+    ['Newly connected assets', `${rows.length} of ${assets.length}`],
+    ['Baseline water level', baseline], ['Target water level', target],
+    ['Elevation unit', elevationUnit], ['Vertical datum', verticalDatum], ['Neighbors', result.neighbors],
+    [`Source coordinates (${mapUnit})`, sourceCoordinates.map(pair => pair.join(',')).join(' / ')],
+    ['Coordinate system', epsg ? `EPSG:${epsg}` : 'See DEM'], ['DEM', dem],
+    ['Asset file', assetFile], ['Silltrace version', version],
+  ];
+  const headers = ['Asset ID', ...DISPATCH_FIELDS.map(([, label]) => label), 'First connection level'];
+  const columns = [...headers.keys()].filter(index => index === 0 || index === headers.length - 1
+    || rows.some(row => row[index].trim()));
+  const contents = [headers, ...rows].map(row => columns.map(index => row[index]));
+  if (format === 'csv') {
+    const summary = metadata.map(([label, value]) => `${label}: ${value}`).join(' | ').replace(/[\r\n]/g, ' ');
+    const lines = [[summary], ...contents].map(row => row.map(csvField).join(','));
+    return { count: rows.length, text: '\uFEFF' + lines.join('\r\n') + '\r\n' };
+  }
+  const line = row => '| ' + row.map(markdownField).join(' | ') + ' |';
+  const [header, ...data] = contents;
+  for (const row of data) row[row.length - 1] = displayedElevation(row.at(-1));
+  const notes = metadata.map(([label, value]) => `- ${label}: ${markdownField(value)}`);
+  const note = 'First connection levels are rounded to three decimal places after assets are selected.';
+  return { count: rows.length, text: [...notes, '', line(header), line(header.map(() => '---')),
+    ...data.map(line), '', note, ''].join('\n') };
 }

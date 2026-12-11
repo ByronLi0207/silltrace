@@ -105,7 +105,7 @@ node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --m
 ```
 
 Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData.
-Use a single-band classic GeoTIFF up to 16 MiB and 1,000 cells per side. It accepts Float32 and signed Int16 samples, uncompressed or Deflate. For `--mask`, use a north-up raster with square cells. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
+Use a single-band classic GeoTIFF up to 16 MiB, 10,000 cells per side, and 4 million cells total. It accepts Float32 and signed Int16 samples, uncompressed or Deflate. For `--mask`, use a north-up raster with square cells. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
 
 Use a self-contained GeoTIFF with embedded georeferencing for `--mask`. Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
 
@@ -185,7 +185,7 @@ node bin/silltrace.mjs examples/two-inlets.tif --source 1,1 --level 3.2 --mask-t
 
 ## Screen a work area
 
-Use a GeoTIFF up to 1,000 by 1,000 cells to keep the original cell size and work area. Run each command once per output file. The DEM and [facility CSV](../examples/drainage-assets.csv) below are synthetic examples. Copy the elevation unit and vertical datum from your own DEM's documentation.
+Use a GeoTIFF at the original cell size that covers the work area. Run each command once per output file. The DEM and [facility CSV](../examples/drainage-assets.csv) below are synthetic examples. Copy the elevation unit and vertical datum from your own DEM's documentation.
 
 ### Save first connection levels
 
@@ -297,6 +297,35 @@ Use `--report luling-screening.md` to see when the example culvert connects. Hei
 | DEMO-LUL-01 | 0.867 | 0.973 | 1 | Connected |
 
 Use `easting_ftUS` and `northing_ftUS` for a GeoTIFF with an embedded projected EPSG code and US survey foot coordinate unit. Give the inlet and the asset coordinates in that same CRS. The CSV shows horizontal units in the coordinate headers and records the EPSG code. Give `--elevation-unit` and `--vertical-datum` for the DEM heights, and enter water levels in that same vertical reference.
+
+## Make a dispatch list
+
+Use `--dispatch` with `--levels BASELINE,TARGET` to list assets that first connect as water rises between two levels. An asset joins the list when its first connection level is above the baseline and at or below the target. The comparison uses the DEM elevations at full precision.
+
+The [example inspection CSV](../examples/luling-inspection.csv) has 64 fictional culverts, road low points, and pump platforms. The bundled Luling DEM has 2 US survey ft cells and uses NAVD88 for elevations.
+
+```sh
+node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets examples/luling-inspection.csv --levels 0.9,1 --dispatch --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report dispatch.csv
+```
+
+```text
+53 of 64 assets newly connected between 0.9 and 1 US survey ft. Wrote dispatch.csv.
+```
+
+The UTF-8 CSV opens in Excel. The first record gives the levels, units, and other run details. The table starts on the second record. Skip the first record when importing the table by script. Import key columns as text to keep leading zeros.
+
+```csv
+Asset ID,Crew,Reach ID,Access road,Work order,First connection level
+DEMO-INS-017,Crew A,EX-R02,Example Upper Road,DEMO-WO-2612-017,0.9728107452392578
+```
+
+The table carries through the optional `crew`, `reach_id`, `access_road`, and `work_order` fields. It omits columns with no values among the selected assets. Rows are sorted by crew, reach, and asset ID, with blank crew or reach values last within each group. Use a `.md` report path for a Markdown table with first connection levels rounded to three decimal places. Check access and site conditions before assigning work.
+
+## Screen across a long levee reach
+
+In your GIS, mosaic local DEM tiles with the same projection, pixel size, grid alignment, and vertical reference. Export a single-band GeoTIFF at that resolution. Keep gaps as NoData and include any terrain where water could go around the levee. A long, narrow mosaic can have up to 10,000 cells on a side, within the [GeoTIFF file and cell limits](#save-an-ascii-mask). At 2 US survey ft per cell, 10,000 cells cover about 6.1 km.
+
+Use that GeoTIFF in [Save first connection levels](#save-first-connection-levels) to write one full-reach raster. Use the same mosaic, inlet coordinates, and neighbor rule in [Screen facilities at several water levels](#screen-facilities-at-several-water-levels) or [Make a dispatch list](#make-a-dispatch-list) to write the facility table. Both commands allow paths across the original tile edges anywhere the mosaic has elevation cells.
 
 ## Prepare an elevation CSV
 

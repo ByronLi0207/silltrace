@@ -584,3 +584,82 @@ test('a north-up non-square grid locates an internal boundary without moving the
     assert.match(outside.stderr, /outside the 7 x 1 grid/);
   }
 });
+
+test('a levee mosaic keeps the opening across the tile seam in both exports', (t) => {
+  const directory = scratch(t);
+  const input = join(directory, 'levee-mosaic.tif');
+  const assets = join(directory, 'levee-assets.csv');
+  const thresholds = join(directory, 'levee-thresholds.tif');
+  const report = join(directory, 'levee-screening.md');
+  const { bytes, tags } = tiff(drainage);
+  const width = 2002;
+  const height = 501;
+  const samples = Buffer.alloc(width * height * 4);
+  for (const [id, value] of [[256, width], [257, height], [258, 32], [259, 1],
+    [273, bytes.length], [278, height], [279, samples.length], [317, 1], [339, 3]]) {
+    const { entry } = tags.get(id);
+    bytes.writeUInt16LE(4, entry + 2);
+    bytes.writeUInt32LE(1, entry + 4);
+    bytes.writeUInt32LE(value, entry + 8);
+  }
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      let elevation = row < 250 ? 2 : 3;
+      if (row === 250) elevation = column === 1500 ? 3.75 : 5;
+      samples.writeFloatLE(elevation, 4 * (row * width + column));
+    }
+  }
+  writeFileSync(input, Buffer.concat([bytes, samples]));
+  writeFileSync(assets, 'asset_id,easting_m,northing_m\nLEVEE-01,608551,5441299\nLEVEE-02,611551,5441299\n');
+
+  const args = ['--source-xy', '608451,5442099', '--elevation-unit', 'm', '--vertical-datum', 'Example datum'];
+  const rasterRun = run(input, ...args, '--threshold-tif', thresholds);
+  assert.equal(rasterRun.status, 0, rasterRun.stderr);
+  assert.match(rasterRun.stdout, /^First connection levels for 1003002 of 1003002 cells\. Wrote .*levee-thresholds\.tif\./);
+  assertRegistration(input, thresholds, false);
+  const levels = readMask(thresholds);
+  assert.equal(levels.length, height);
+  assert.equal(levels[0].length, width);
+  // Below 3.75 the berm has no opening. At 3.75 a path crosses it on the far side
+  // of column 1000 and can reach both assets, including the one back on the inlet's tile.
+  assert.equal(levels[0][0], 2);
+  assert.equal(levels[250][999], 5);
+  assert.equal(levels[250][1500], 3.75);
+  assert.equal(levels[400][50], 3.75);
+  assert.equal(levels[400][1550], 3.75);
+
+  const tableRun = run(input, ...args, '--assets', assets, '--levels', '3.5,3.75', '--report', report);
+  assert.equal(tableRun.status, 0, tableRun.stderr);
+  assert.match(tableRun.stdout, /^2 assets screened at 2 water levels\. Wrote .*levee-screening\.md\./);
+  const table = readFileSync(report, 'utf8');
+  assert.match(table, /At 3\.5 m: 0 connected\.\n- At 3\.75 m: 2 connected\./);
+  assert.match(table, /^\| LEVEE-01 \| 3 \| 3\.75 \| 3\.75 \| Connected \|$/m);
+  assert.match(table, /^\| LEVEE-02 \| 3 \| 3\.75 \| 3\.75 \| Connected \|$/m);
+
+  const reread = run(thresholds, '--source-xy', '608451,5442099', '--target-xy', '608551,5441299');
+  assert.equal(reread.status, 0, reread.stderr);
+  assert.equal(reread.stdout, 'Connects at water level: 3.75\n');
+});
+
+test('oversized GeoTIFFs report their dimension or cell limit before decoding', (t) => {
+  const directory = scratch(t);
+  const input = join(directory, 'too-large.tif');
+  const output = join(directory, 'unwritten.tif');
+  const { bytes, tags } = tiff(drainage);
+  for (const [width, height, hint] of [
+    [10001, 1, /crop the GeoTIFF to 10000 pixels per side or fewer/i],
+    [10000, 401, /crop the GeoTIFF to 4000000 cells or fewer/i],
+  ]) {
+    for (const [id, value] of [[256, width], [257, height]]) {
+      const { entry } = tags.get(id);
+      bytes.writeUInt16LE(4, entry + 2);
+      bytes.writeUInt32LE(value, entry + 8);
+    }
+    writeFileSync(input, bytes);
+    const { status, stderr, stdout } = run(input, '--source-xy', '608451,5442099', '--threshold-tif', output);
+    assert.equal(status, 2, stdout || stderr);
+    assert.ok(stderr.includes('too-large.tif:'), stderr);
+    assert.match(stderr, hint);
+    assert.equal(existsSync(output), false);
+  }
+});
