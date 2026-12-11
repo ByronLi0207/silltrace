@@ -369,6 +369,18 @@ node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 \
 6 assets screened at 2 water levels. Wrote wetland-screening.csv.
 ```
 
+For GDAL `GEOMETRY=AS_WKT` point exports, screening also reads the `WKT` column when easting, northing, `POINT_X`, `POINT_Y`, `X`, and `Y` fields are all absent. Export two-dimensional `POINT (X Y)` coordinates in the DEM's CRS and keep a unique `asset_id`, as in the [practice green inspection export](../examples/turf-inspection.csv).
+
+```sh
+node bin/silltrace.mjs examples/practice-green.tif --source-xy 608451,5442099 \
+  --assets examples/turf-inspection.csv --levels 10.5,10.6 \
+  --elevation-unit m --vertical-datum 'Local survey datum' --report turf-screening.csv
+```
+
+```text
+5 assets screened at 2 water levels. Wrote turf-screening.csv.
+```
+
 ### Join screening results in QGIS
 
 Add the screening results to your facility layer in QGIS.

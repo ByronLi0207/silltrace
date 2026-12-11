@@ -54,6 +54,14 @@ function coordinate(field, location, unit, allowGrouping) {
   return number;
 }
 
+function wktPoint(field, location, unit) {
+  const point = /^POINT\s*\(\s*([^\s()]+)\s+([^\s()]+)\s*\)$/i.exec(field.trim());
+  if (!point) {
+    throw new Error(`${location}: use a two-dimensional POINT (X Y) with coordinates in ${unit} in the DEM CRS.`);
+  }
+  return [coordinate(point[1], location, unit, false), coordinate(point[2], location, unit, false)];
+}
+
 export function screeningMapUnit(georeferencing, path) {
   const unit = geoTiffMapUnit(georeferencing);
   if (unit === 'US survey ft' && geoTiffEpsg(georeferencing)) return unit;
@@ -96,14 +104,16 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
   const useGeometryPair = !hasNamedAxes && pointColumns.every(index => index === undefined)
     && geometryColumns.every(index => index !== undefined);
   const aliasColumns = usePointPair ? pointColumns : useGeometryPair ? geometryColumns : null;
-  const [xColumn, yColumn] = aliasColumns ?? axes.map(([, name], index) => {
+  const useWkt = columns.has('wkt') && !hasNamedAxes
+    && [...pointColumns, ...geometryColumns].every(index => index === undefined);
+  const [xColumn, yColumn] = useWkt ? [columns.get('wkt')] : aliasColumns ?? axes.map(([, name], index) => {
     const exact = columns.get(name.toLowerCase());
     if (exact !== undefined) return exact;
     const other = namedColumns[index];
     const column = other < 0 ? names.length + 1 : other + 1;
     throw new Error(`${path}: line ${header.line}, column ${column}: add a ${name} column with coordinates in ${unit} in the DEM CRS.`);
   });
-  const xLabel = aliasColumns ? header.fields[xColumn].trim() : xName;
+  const xLabel = useWkt || aliasColumns ? header.fields[xColumn].trim() : xName;
   const yLabel = aliasColumns ? header.fields[yColumn].trim() : yName;
 
   const ids = new Set();
@@ -129,10 +139,15 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
       throw new Error(`${idLocation}: the ID starts like a spreadsheet formula. Start it with a letter or digit.`);
     }
     ids.add(id);
+    const xLocation = `${location(xColumn)} (${xLabel})`;
+    const [x, y] = useWkt ? wktPoint(fields[xColumn], xLocation, unit) : [
+      coordinate(fields[xColumn], xLocation, unit, !useGeometryPair),
+      coordinate(fields[yColumn], `${location(yColumn)} (${yLabel})`, unit, !useGeometryPair),
+    ];
     assets.push({
       id,
-      x: coordinate(fields[xColumn], `${location(xColumn)} (${xLabel})`, unit, !useGeometryPair),
-      y: coordinate(fields[yColumn], `${location(yColumn)} (${yLabel})`, unit, !useGeometryPair),
+      x,
+      y,
       type: fields[typeColumn] ?? '',
       date: fields[dateColumn] ?? '',
       ...(dispatch && { dispatchFields: dispatchColumns.map(index => fields[index] ?? '') }),

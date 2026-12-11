@@ -233,6 +233,47 @@ test('the CLI screens an unmodified GDAL point CSV export', (t) => {
     + '00003,East,3.0399999618530273\r\n00002,West,3.140000104904175\r\n');
 });
 
+test('the CLI screens turf inspection points from a GDAL WKT export', (t) => {
+  const directory = scratch(t);
+  const dem = fileURLToPath(new URL('../examples/practice-green.tif', import.meta.url));
+  const example = new URL('../examples/turf-inspection.csv', import.meta.url);
+  const assets = join(directory, 'turf-inspection.csv');
+  const screen = output => run(dem, '--source-xy', '608451,5442099', '--assets', assets,
+    '--levels', '10.5,10.6', '--elevation-unit', 'm', '--vertical-datum', 'Local survey datum',
+    '--report', output);
+  const output = join(directory, 'turf-screening.csv');
+  writeFileSync(assets, '\uFEFF' + readFileSync(example, 'utf8').replaceAll('\n', '\r\n'));
+  const report = screen(output);
+  assert.equal(report.status, 0, report.stderr);
+  assert.match(report.stdout, /^5 assets screened at 2 water levels\./);
+  const rows = readFileSync(output, 'utf8');
+  assert.match(rows, /^00041,"Approach, west",2026-12-11,608453,5442097,/m);
+  assert.match(rows, /^00042,Green edge,2026-12-11,608457,5442097,10\.399999618530273,10\.600000381469727,10\.5,Low but isolated,/m);
+  assert.match(rows, /^00042,.*10\.600000381469727,10\.6,Connected,/m);
+  assert.match(rows, /^00043,.*,,,10\.6,Missing elevation,/m);
+  assert.match(rows, /^00044,.*,,,10\.6,Outside the DEM,/m);
+
+  writeFileSync(assets, 'WKT,asset_id,easting_m,northing_m\nPOINT (608457 5442097),00042,608453,5442097\n');
+  const explicitOutput = join(directory, 'explicit.csv');
+  const explicit = screen(explicitOutput);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.match(readFileSync(explicitOutput, 'utf8'), /^00042,608453,5442097,.*10\.5,Connected,/m);
+
+  const invalidOutput = join(directory, 'invalid.csv');
+  for (const [table, error] of [
+    ['WKT,asset_id,easting_m,northing_m\nPOINT (608457 5442097),00042,,5442097', /line 2, column 3 \(easting_m\): coordinate is blank/],
+    ['WKT,asset_id,X\nPOINT (608457 5442097),00042,608453', /line 1, column 4: add a easting_m column/],
+    ['WKT,asset_id\nPOINT Z (608457 5442097 10.4),00042', /line 2, column 1 \(WKT\):.*POINT \(X Y\)/],
+    ['WKT,asset_id\nPOINT (-1e-999 5442097),00042', /line 2, column 1 \(WKT\): coordinate is too small/],
+  ]) {
+    writeFileSync(assets, table);
+    const invalid = screen(invalidOutput);
+    assert.equal(invalid.status, 2, invalid.stderr);
+    assert.match(invalid.stderr, error);
+    assert.equal(existsSync(invalidOutput), false);
+  }
+});
+
 test('the CLI screens original Luling coordinates in US survey feet', (t) => {
   const directory = scratch(t);
   const assets = join(directory, 'assets.csv');
