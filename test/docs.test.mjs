@@ -10,3 +10,15 @@ test('the README GeoTIFF requirements link opens the input requirements', () => 
   assert.equal(destination, 'docs/usage.md#geotiff-requirements');
   assert.match(guide, /^## GeoTIFF requirements\r?$/m);
 });
+
+const sihlsee = readFileSync(new URL('../docs/case-sihlsee.md', import.meta.url), 'utf8');
+
+test('the Sihlsee case explains the source cell coordinate order', () => {
+  assert.match(sihlsee, /`Source cells`[^\r\n]*zero-based[^\r\n]*`\(column, row\)`/);
+});
+
+test('both Sihlsee commands skip the npx installation prompt', () => {
+  const commands = sihlsee.match(/^npx\b.*$/gm) ?? [];
+  assert.equal(commands.length, 2);
+  for (const command of commands) assert.match(command, /^npx -y github:/);
+});

@@ -21,9 +21,9 @@ uvx --from rasterio==1.4.4 rio convert --co compress=deflate sihl-source.tif sih
 Use Node.js 22 or newer. Start both runs in the same lake cell and use the default rule that cells connect across shared edges.
 
 ```sh
-npx github:ByronLi0207/silltrace sihl-dem.tif --source-xy 2704101,1216801 \
+npx -y github:ByronLi0207/silltrace sihl-dem.tif --source-xy 2704101,1216801 \
   --level 889.1 --elevation-unit m --vertical-datum LN02 --mask-tif sihl-889-1.tif --details
-npx github:ByronLi0207/silltrace sihl-dem.tif --source-xy 2704101,1216801 \
+npx -y github:ByronLi0207/silltrace sihl-dem.tif --source-xy 2704101,1216801 \
   --level 890.1 --elevation-unit m --vertical-datum LN02 --mask-tif sihl-890-1.tif --details
 ```
 
@@ -37,6 +37,8 @@ Grid: 500 x 500 cells, 4 neighbors
 Source cells: (50, 99)
 193658 cells connected, 72 low but isolated, 56270 above the water, 0 missing elevation
 ```
+
+The `Source cells` line uses zero-based `(column, row)` coordinates.
 
 ## Read the maps
 

@@ -481,7 +481,7 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
 
     await scenario('constant grids keep the slider within both supported elevation limits', async (page) => {
       for (const value of [999999999.5, -999999999.5]) {
-        await importCsv(page, 'constant.csv', String(value) + '\n');
+        await importCsv(page, `constant-${value}.csv`, String(value) + '\n');
         const slider = page.locator('#level-slider');
         const number = page.locator('#level-number');
         for (const key of ['Home', 'End']) {
