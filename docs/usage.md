@@ -25,7 +25,7 @@ The [Sherman Island example](../README.md#find-when-water-reaches-a-cell) uses f
 | `--level` | count cells by connection status at this level (use a decimal point, as in `1.25`) | |
 | `--route` | print the route as CSV instead of the summary | |
 
-The terminal summary rounds the connection level and target elevation to three decimal places. Values that would round to zero use up to three significant digits. For an elevation CSV, the summary shows the exact connection level if `--level` is at or between the rounded and exact levels. The route CSV and GeoJSON keep full precision.
+The terminal summary rounds the connection level and target elevation to three decimal places. Values that would round to zero use up to three significant digits. For CSV and ESRI ASCII inputs, the summary shows the exact connection level if `--level` is at or between the rounded and exact levels. The route CSV and GeoJSON keep full precision.
 
 A target with no elevation exits with status `2` for both the summary and `--route`.
 
@@ -110,15 +110,26 @@ node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --m
 
 Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData (cells with no elevation).
 
-For `--mask`, use a self-contained, north-up GeoTIFF with square cells and embedded georeferencing. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
+For `--mask`, use a self-contained, north-up GeoTIFF with square cells and embedded georeferencing, or an ESRI ASCII grid. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
 
 ## GeoTIFF requirements
 
-Use a single-band classic GeoTIFF up to 16 MiB, 10,000 cells per side, and 4 million cells total. It accepts Float32 and signed Int16 samples, uncompressed or Deflate.
+Use a single-band classic GeoTIFF up to 16 MiB, 10,000 cells per side, and 4 million cells total. The CLI accepts Float32 and signed Int16 samples in uncompressed, LZW, and Deflate files.
 
 For Float32 GeoTIFFs, water levels are compared at the same precision as the stored elevations. For example, entering `1.2` includes cells that first connect at `1.2` in the raster.
 
-Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
+Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read external `.msk` masks.
+
+Run a route on the repository's LZW test grid with a ridge and one NoData cell.
+
+```sh
+node bin/silltrace.mjs test/fixtures/ridge-float32-lzw.tif --source 0,0 --target 29,29 --level 3
+```
+
+```text
+Connects at water level: 4.625
+At water level 3: 419 cells connected, 450 low but isolated, 30 above the water, 1 missing elevation
+```
 
 ## Find a route on a GeoTIFF
 
@@ -429,7 +440,57 @@ Use that GeoTIFF in [Save first connection levels](#save-first-connection-levels
 
 A CSV contains one grid row per line with the same number of fields on every row. Remove headers, attribute columns, and blank worksheet columns outside the surveyed grid. Export with commas between cells and decimal points in elevations. Leave plain numbers and `NA` unquoted. If you use thousands separators, group digits in threes from the right and put the entire field in double quotes. For example, `"1,234.5"` and `1234.5` each take up one cell.
 
-To keep a missing cell in place, use an empty field or `NA`. Use `NA` in each column of a fully missing row. Missing cells block water. CSV files can be up to 8 MiB, and grids can have up to 250,000 cells and 1,000 cells per side.
+An empty field or `NA` marks a missing cell. If your export uses a number, pass it as `--nodata VALUE` to the CLI. The summary names the sentinel it used. With `--route`, that line goes to stderr so stdout stays valid CSV.
+
+```sh
+printf '1,-9999,2\n1,4.65,2\n' > ridge.csv
+node bin/silltrace.mjs ridge.csv --nodata -9999 --source 0,1 --target 2,1 --level 4.65
+```
+
+The summary includes the connection level, cell counts, and NoData setting.
+
+```text
+Connects at water level: 4.65
+At water level 4.65: 5 cells connected, 0 low but isolated, 0 above the water, 1 missing elevation
+Input NoData: -9999 (--nodata)
+```
+
+The CLI accepts CSVs up to 64 MiB, 10,000 cells per side, and 4 million cells total. The browser importer and the default JavaScript parser limits are 8 MiB, 1,000 cells per side, and 250,000 cells total.
+
+```sh
+awk 'BEGIN { for (i=1; i<1001; i++) printf "0,"; print "0" }' > wide.csv
+node bin/silltrace.mjs wide.csv --source 0,0 --target 1000,0 --level 0
+```
+
+```text
+Grid: 1001 x 1 cells, 4 neighbors
+At water level 0: 1001 cells connected, 0 low but isolated, 0 above the water, 0 missing elevation
+```
+
+## Use an ESRI ASCII grid
+
+Pass the `.asc` file exported by your GIS directly to the CLI. The header supplies grid placement and `NODATA_VALUE` (default `-9999`). Use cell indices or X,Y in the grid's native coordinates. The CLI accepts the same file, side, and cell limits as for CSV.
+
+```sh
+cat > ridge.asc <<'ASC'
+ncols 3
+nrows 2
+xllcorner 10
+yllcorner 20
+cellsize 1
+NODATA_value -9999
+1 -9999 2
+1 4.65 2
+ASC
+node bin/silltrace.mjs ridge.asc --source-xy 10.5,20.5 --target-xy 12.5,20.5 --level 4.65
+```
+
+```text
+Connects at water level: 4.65
+Target (2, 1) at water level 4.65: connected
+At water level 4.65: 5 cells connected, 0 low but isolated, 0 above the water, 1 missing elevation
+Input NoData: -9999 (NODATA_VALUE)
+```
 
 ## Convert a GeoTIFF to CSV
 

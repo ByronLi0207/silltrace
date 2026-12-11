@@ -19,6 +19,68 @@ test('reports the connection level and counts for the bundled terrain', () => {
   assert.match(stdout, /At water level 2: 9562 cells connected/);
 });
 
+test('a CSV NoData sentinel cannot make a gap through a ridge', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'ridge.csv');
+  writeFileSync(path, '1,-9.999e3,2\n1,4.65,2\n1,NA,2\n');
+  const args = [path, '--source', '0,1', '--target', '2,1'];
+  const plain = run(...args);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /^Connects at water level: 2$/m);
+
+  const summary = run(...args, '--nodata', '-9999', '--level', '4.65');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /^Connects at water level: 4\.65$/m);
+  assert.match(summary.stdout, /^At water level 4\.65: 7 cells connected, 0 low but isolated, 0 above the water, 2 missing elevation$/m);
+  assert.match(summary.stdout, /^Input NoData: -9999 \(--nodata\)$/m);
+
+  const route = run(...args, '--nodata=-9999', '--route');
+  assert.equal(route.status, 0, route.stderr);
+  assert.match(route.stdout, /4\.65/);
+  assert.doesNotMatch(route.stdout, /NoData|-9999/);
+  assert.equal(route.stderr.trim(), 'Input NoData: -9999 (--nodata)');
+
+  for (const value of ['0x10', 'Infinity', '1e-999', '']) {
+    const invalid = run(...args, `--nodata=${value}`);
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /--nodata must be a finite decimal number/);
+  }
+});
+
+test('an ESRI ASCII DEM uses its header NoData and upper-left grid order', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'ridge.ASC');
+  writeFileSync(path, 'NCOLS 3\nNROWS 2\nXLLCENTER 10.5\nYLLCENTER 20.5\nCELLSIZE 1\nNODATA_value -12345\n1 -12345 2\n1 4.65 2\n');
+  const cells = run(path, '--source', '0,1', '--target', '2,1', '--level', '4.65');
+  assert.equal(cells.status, 0, cells.stderr);
+  assert.match(cells.stdout, /^Connects at water level: 4\.65$/m);
+  assert.match(cells.stdout, /^Highest cell on the route: \(1, 1\)$/m);
+  assert.match(cells.stdout, /^At water level 4\.65: 5 cells connected, 0 low but isolated, 0 above the water, 1 missing elevation$/m);
+  assert.match(cells.stdout, /^Input NoData: -12345 \(NODATA_VALUE\)$/m);
+
+  const map = run(path, '--source-xy', '10.5,20.5', '--target-xy', '12.5,20.5', '--details');
+  assert.equal(map.status, 0, map.stderr);
+  assert.match(map.stdout, /^Sources \(0, 1\), target \(2, 1\)$/m);
+
+  const mask = run(path, '--source', '0,1', '--level', '4.65', '--mask');
+  assert.equal(mask.status, 0, mask.stderr);
+  assert.match(mask.stdout, /^xllcorner 10\nyllcorner 20\ncellsize 1\nNODATA_value -9999\n1 -9999 1\n1 1 1\n$/im);
+  assert.equal(mask.stderr.trim(), 'Input NoData: -12345 (NODATA_VALUE)');
+});
+
+test('the CLI accepts CSV above the former side and cell limits', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'wide.csv');
+  writeFileSync(path, `${'0,'.repeat(1000)}0\n`.repeat(251));
+  const result = run(path, '--source', '0,0', '--target', '1000,0', '--level', '0');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Grid: 1001 x 251 cells, 4 neighbors$/m);
+  assert.match(result.stdout, /^At water level 0: 251251 cells connected, 0 low but isolated, 0 above the water, 0 missing elevation$/m);
+});
+
 test('out-of-range target coordinates identify each number and its valid range', () => {
   for (const [target, diagnostic] of [
     ['500,60', /--target, first number \(grid column\): give a whole number from 0 to 199/],

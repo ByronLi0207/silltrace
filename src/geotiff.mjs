@@ -211,6 +211,73 @@ export function float32NoDataMatches(value, noData) {
   return value === noData || difference < 2 * Math.fround(2 ** -23 * sum);
 }
 
+function decodeLzw(bytes, expected, label) {
+  const clear = 256;
+  const end = 257;
+  const firstEntry = 258;
+  const prefixes = new Uint16Array(4096);
+  const suffixes = new Uint8Array(prefixes.length);
+  const reversed = new Uint8Array(prefixes.length);
+  const output = new Uint8Array(expected);
+  let width = 9;
+  let nextCode = firstEntry;
+  let previous = -1;
+  let firstByte = 0;
+  let offset = 0;
+  let pending = 0;
+  let available = 0;
+  let written = 0;
+
+  function readCode() {
+    // TIFF codes are packed most-significant bit first, independent of file byte order.
+    while (available < width && offset < bytes.length) {
+      pending = (pending << 8) | bytes[offset++];
+      available += 8;
+    }
+    if (available < width) return -1;
+    available -= width;
+    return (pending >>> available) & ((1 << width) - 1);
+  }
+
+  const invalid = `${label} has invalid LZW data.`;
+  if (readCode() !== clear) throw new Error(invalid);
+  for (;;) {
+    const code = readCode();
+    if (code === end) return output.subarray(0, written);
+    if (code === clear) {
+      width = 9;
+      nextCode = firstEntry;
+      previous = -1;
+      continue;
+    }
+    if (code < 0 || code > nextCode || (code === nextCode && previous < 0)) throw new Error(invalid);
+
+    let entry = code;
+    let length = 0;
+    if (entry === nextCode) {
+      // The encoder has just used the pending entry: the previous string plus its first byte.
+      reversed[length++] = firstByte;
+      entry = previous;
+    }
+    while (entry >= firstEntry) {
+      reversed[length++] = suffixes[entry];
+      entry = prefixes[entry];
+    }
+    firstByte = entry;
+    if (written + length + 1 > expected) throw new Error(`${label} must decode to ${expected} bytes.`);
+    output[written++] = firstByte;
+    while (length > 0) output[written++] = reversed[--length];
+
+    if (previous >= 0 && nextCode < prefixes.length) {
+      prefixes[nextCode] = previous;
+      suffixes[nextCode++] = firstByte;
+      // TIFF widens the code one slot before the dictionary reaches a power of two.
+      if (width < 12 && nextCode === (1 << width) - 1) width++;
+    }
+    previous = code;
+  }
+}
+
 function readSamples(bytes, directory, littleEndian, width, height) {
   const { tag, scalar } = directory;
   const bits = scalar(TAG.bits);
@@ -220,8 +287,8 @@ function readSamples(bytes, directory, littleEndian, width, height) {
     throw new Error('GeoTIFF elevations must be Float32 or signed Int16.');
   }
   const compression = scalar(TAG.compression, 1);
-  if (![1, 8, 32946].includes(compression)) {
-    throw new Error('GeoTIFF compression must be None or Deflate. Re-export with Deflate compression '
+  if (![1, 5, 8, 32946].includes(compression)) {
+    throw new Error('GeoTIFF compression must be None, LZW, or Deflate. Re-export with Deflate compression '
       + '(GDAL: gdal_translate -co COMPRESS=DEFLATE input.tif output.tif).');
   }
   const predictor = scalar(TAG.predictor, 1);
@@ -274,7 +341,9 @@ function readSamples(bytes, directory, littleEndian, width, height) {
       throw new Error(`${label} has invalid sample offsets or byte counts. Re-export the DEM.`);
     }
     let block = region(bytes, offsets[index], byteCounts[index], label);
-    if (compression !== 1) {
+    if (compression === 5) {
+      block = decodeLzw(block, expected, label);
+    } else if (compression !== 1) {
       try {
         block = inflateSync(block, { maxOutputLength: expected });
       } catch {

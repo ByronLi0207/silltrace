@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { parseArgs } from 'node:util';
 import packageInfo from '../package.json' with { type: 'json' };
+import { MAX_ASCII_BYTES, parseAsciiGrid } from '../src/ascii-grid.mjs';
 import { cellClass, parseGrid, solve, summarize, trace, waterLevelForGrid } from '../src/core.mjs';
 import { routeCsv } from '../src/export.mjs';
 import { geoTiffMask, geoTiffThresholds } from '../src/geotiff-mask.mjs';
@@ -10,25 +11,28 @@ import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
 import { routeGeoJson } from '../src/route-geojson.mjs';
 import { dispatchReport, parseAssets, screeningMapUnit, screeningReport } from '../src/screening.mjs';
 
+const CLI_CSV_LIMITS = { maxCells: 4_000_000, maxDimension: 10_000, maxBytes: 64 * 1024 * 1024 };
+
 process.stdout.on('error', (error) => {
   if (error.code !== 'EPIPE') throw error;
 });
 
 const usage = `Usage:
   silltrace GRID --source COL,ROW --target COL,ROW [options]
-  silltrace GRID.tif --source-xy X,Y --target-xy X,Y [options]
-  silltrace GRID.tif --source COL,ROW --level VALUE --mask [--neighbors 4|8]
+  silltrace GRID --source-xy X,Y --target-xy X,Y [options]
+  silltrace GRID --source COL,ROW --level VALUE --mask [--neighbors 4|8]
   silltrace GRID.tif --source-xy X,Y --level VALUE --mask-tif FILE [options]
   silltrace GRID.tif --source-xy X,Y --threshold-tif FILE [options]
   silltrace GRID.tif --source-xy X,Y --assets FILE --levels V1,V2 --report FILE [options]
   silltrace GRID.tif --source-xy X,Y --assets FILE --levels BASELINE,TARGET --dispatch --report FILE [options]
 
-GRID is a headerless elevation CSV or a single-band GeoTIFF (.tif or .tiff).
+GRID is a headerless elevation CSV, ESRI ASCII grid (.asc), or single-band GeoTIFF (.tif or .tiff).
 Columns and rows are counted from zero, starting at the top left.
 
 Options:
   --neighbors <4|8>  whether water may cross diagonally (default 4)
   --level <value>    also count the cells connected at this water level
+  --nodata <value>   treat this CSV elevation as missing (for example, -9999)
   --route            print the route as CSV instead of the summary
   --mask             print an ESRI ASCII grid of cells connected at --level
   --source-xy <X,Y>  map coordinates in the DEM CRS, repeatable, in place of --source
@@ -58,7 +62,8 @@ const args = process.argv.slice(2);
 for (let index = 0; index < args.length && args[index] !== '--'; index++) {
   const option = args[index];
   const next = args[index + 1];
-  if ((option === '--level' || option === '--levels') && next?.startsWith('-') && !next.startsWith('--')) {
+  if ((option === '--level' || option === '--levels' || option === '--nodata')
+      && next?.startsWith('-') && !next.startsWith('--')) {
     args.splice(index, 2, `${option}=${next}`);
   } else if (option === '--source-xy' || option === '--target-xy') {
     if (next === undefined || next.startsWith('--')) args[index] += '=';
@@ -74,6 +79,7 @@ try {
       source: { type: 'string' }, target: { type: 'string' },
       neighbors: { type: 'string', default: '4' },
       level: { type: 'string' },
+      nodata: { type: 'string' },
       route: { type: 'boolean', default: false },
       mask: { type: 'boolean', default: false },
       'source-xy': { type: 'string', multiple: true },
@@ -103,7 +109,7 @@ for (const { kind, name, value } of tokens) {
   if (seen.has(name)) {
     const location = path === undefined ? '' : `${path}: `;
     const fix = name === 'source'
-      ? 'Give one --source COL,ROW or repeat --source-xy X,Y with a georeferenced GeoTIFF.'
+      ? 'Give one --source COL,ROW or repeat --source-xy X,Y with a georeferenced GeoTIFF or ESRI ASCII grid.'
       : `Give --${name} once.`;
     fail(`${location}--${name} #2 (${value}) repeats --${name}. ${fix}`, false);
   }
@@ -130,23 +136,24 @@ const needsGeoreferencing = usesMapCoordinates || tiffMask || thresholdTiff !== 
 if (positionals.length !== 1 || !(cellSource || coordinates)
     || (!noTarget && !values.target && targetCoordinates === undefined)) {
   if (needsGeoreferencing) {
-    fail(`give one GeoTIFF, --source or --source-xy${noTarget ? '' : ', and --target or --target-xy'}`);
+    fail(`give one raster, --source or --source-xy${noTarget ? '' : ', and --target or --target-xy'}`);
   }
-  fail(values.mask ? 'give one GeoTIFF and --source' : 'give one grid file, --source and --target');
+  fail(values.mask ? 'give one GeoTIFF or ESRI ASCII grid and --source' : 'give one grid file, --source and --target');
 }
 const geoTiff = /\.tiff?$/i.test(path);
+const ascii = /\.asc$/i.test(path);
 if (coordinates && cellSource !== undefined) fail('choose one source option (--source-xy or --source)');
-if (coordinates && !geoTiff) fail(`${path}: --source-xy requires a georeferenced GeoTIFF DEM.`);
+if (coordinates && !geoTiff && !ascii) fail(`${path}: --source-xy requires a georeferenced GeoTIFF DEM or an ESRI ASCII grid.`);
 if (targetCoordinates !== undefined) {
   if (values.target !== undefined) fail('choose one target option (--target-xy or --target)');
   if (mask) fail('--target-xy cannot be combined with --mask or --mask-tif');
-  if (!geoTiff) fail(`${path}: --target-xy requires a georeferenced GeoTIFF DEM.`);
+  if (!geoTiff && !ascii) fail(`${path}: --target-xy requires a georeferenced GeoTIFF DEM or an ESRI ASCII grid.`);
 }
 if (tiffMask && !geoTiff) fail(`${path}: --mask-tif requires a georeferenced GeoTIFF DEM.`);
 if (tiffMask && (values.mask || values.route)) fail('--mask-tif cannot be combined with --mask or --route');
 if (tiffMask && !outputTiff.trim()) fail('--mask-tif needs a path for the new GeoTIFF');
 if (tiffMask && values.level === undefined) fail('--mask-tif requires --level');
-if (values.mask && !geoTiff) fail('--mask requires a GeoTIFF');
+if (values.mask && !geoTiff && !ascii) fail('--mask requires a GeoTIFF or an ESRI ASCII grid.');
 if (values.mask && values.route) fail('--mask cannot be combined with --route');
 if (values.mask && values.level === undefined) fail('--mask requires --level');
 if (thresholdTiff !== undefined && (mask || values.route || outputRoute !== undefined
@@ -169,6 +176,16 @@ for (const [option, label] of [['elevation-unit', elevationUnit], ['vertical-dat
   }
 }
 const parameters = { dem: basename(path), elevationUnit, verticalDatum };
+let csvNoData;
+if (values.nodata !== undefined) {
+  if (geoTiff || ascii) fail('--nodata is for elevation CSV files. Use the NoData setting embedded in the raster.', false);
+  const field = values.nodata.trim();
+  csvNoData = Number(field);
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(field) || !Number.isFinite(csvNoData)
+      || (csvNoData === 0 && /[1-9]/.test(field.split(/e/i, 1)[0]))) {
+    fail('--nodata must be a finite decimal number, as in --nodata -9999.', false);
+  }
+}
 const level = values.level === undefined ? undefined : Number(values.level);
 if (level !== undefined && (!values.level.trim() || !Number.isFinite(level))) {
   fail('--level must be a number. Use a decimal point for fractions, as in --level 1.25.', false);
@@ -210,12 +227,21 @@ if (screening) {
   }
 }
 
-let grid, placement, georeferencing;
+let grid, placement, georeferencing, asciiNoData;
 try {
   if (geoTiff) {
     ({ grid, placement, georeferencing } = readGeoTiff(path, values.mask, needsGeoreferencing));
   } else {
-    grid = parseGrid(readFileSync(path, 'utf8'));
+    const maxBytes = ascii ? MAX_ASCII_BYTES : CLI_CSV_LIMITS.maxBytes;
+    if (statSync(path).size > maxBytes) {
+      throw new RangeError(`Grid ${ascii ? 'ASCII' : 'CSV'} is too large. The limit is ${maxBytes / (1024 * 1024)} MiB.`);
+    }
+    const text = readFileSync(path, 'utf8');
+    if (ascii) {
+      ({ grid, placement, georeferencing, noData: asciiNoData } = parseAsciiGrid(text));
+    } else {
+      grid = parseGrid(text, { ...CLI_CSV_LIMITS, noData: csvNoData });
+    }
   }
 } catch (error) {
   fail(error.code === 'ENOENT' ? `cannot read ${path}`
@@ -450,4 +476,11 @@ if (screening) {
   } else {
     printLevelCounts(result, level);
   }
+}
+
+if (asciiNoData || csvNoData !== undefined) {
+  const origin = asciiNoData ? asciiNoData.field ?? 'ESRI ASCII default' : '--nodata';
+  const value = asciiNoData ? asciiNoData.value : csvNoData;
+  const print = values.route || values.mask ? console.error : console.log;
+  print(`Input NoData: ${value} (${origin})`);
 }

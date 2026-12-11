@@ -74,11 +74,23 @@ function assertRegistration(input, output, preserveNoData = true) {
   }
 }
 
-test('the CLI gives a conversion command for LZW-compressed GeoTIFFs', (t) => {
+test('the CLI reads tiled LZW Float32 elevations, a ridge gap, and NoData', () => {
+  // GDAL wrote this 30 x 30 grid as 16 x 16 tiles with floating-point prediction.
+  // Both sides are below 3 m, and the only pass through the ridge is at 4.625 m.
+  const input = fileURLToPath(new URL('./fixtures/ridge-float32-lzw.tif', import.meta.url));
+  const { status, stdout, stderr } = run(input, '--source-xy', '608451,5442099',
+    '--target', '29,29', '--level', '3', '--details');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^Connects at water level: 4\.625$/m);
+  assert.match(stdout, /^Highest cell on the route: \(14, 15\)$/m);
+  assert.match(stdout, /^At water level 3: 419 cells connected, 450 low but isolated, 30 above the water, 1 missing elevation$/m);
+});
+
+test('the CLI rejects malformed LZW GeoTIFF blocks', (t) => {
   const directory = scratch(t);
   const input = join(directory, 'lzw-dem.tif');
   const { bytes, data, little, tags } = tiff(drainage);
-  // Change only the compression tag so the CLI must reject it before decoding.
+  // Change only the compression tag, leaving Deflate data in the blocks.
   data.setUint16(tags.get(259).offset, 5, little);
   writeFileSync(input, bytes);
 
@@ -86,7 +98,7 @@ test('the CLI gives a conversion command for LZW-compressed GeoTIFFs', (t) => {
     '--level', '1203', '--mask-tif', join(directory, 'mask.tif'));
   assert.equal(status, 2);
   assert.equal(stdout, '');
-  assert.match(stderr, /GeoTIFF compression must be None or Deflate.*gdal_translate -co COMPRESS=DEFLATE input\.tif output\.tif/);
+  assert.match(stderr, /GeoTIFF (?:strip|tile) at row 1, column 1 has invalid LZW data\./);
 });
 
 test('a 700 by 700 DEM preserves its cells, berm, and registration in both GeoTIFF outputs', (t) => {

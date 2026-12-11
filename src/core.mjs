@@ -72,18 +72,20 @@ function splitCsvRow(row, limit) {
  * Parse a headerless, comma-separated raster with quoted thousands allowed.
  * Ignore one terminal line ending. A blank row is a missing cell in a one-column raster.
  */
-export function parseGrid(text) {
+export function parseGrid(text, {
+  noData, maxCells = MAX_CELLS, maxDimension = MAX_DIMENSION, maxBytes = MAX_CSV_BYTES,
+} = {}) {
   if (typeof text !== 'string') throw new TypeError('Grid CSV must be text.');
-  if (text.length > MAX_CSV_BYTES || new TextEncoder().encode(text).length > MAX_CSV_BYTES) {
-    throw new RangeError('Grid CSV is too large. The limit is 8 MiB.');
+  if (text.length > maxBytes || new TextEncoder().encode(text).length > maxBytes) {
+    throw new RangeError(`Grid CSV is too large. The limit is ${maxBytes / (1024 * 1024)} MiB.`);
   }
 
-  const rows = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/, MAX_DIMENSION + 2);
+  const rows = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/, maxDimension + 2);
   if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop();
   const height = rows.length;
   const widthRow = rows.find(row => row.trim() !== '') ?? rows[0];
-  const width = splitCsvRow(widthRow, MAX_DIMENSION + 1).length;
-  checkSize(width, height);
+  const width = splitCsvRow(widthRow, maxDimension + 1).length;
+  checkSize(width, height, maxCells, maxDimension);
   const elevations = new Float64Array(width * height);
 
   for (let y = 0; y < height; y++) {
@@ -130,11 +132,15 @@ export function parseGrid(text) {
         throw new RangeError('Elevation at row ' + (y + 1) + ', column ' + (x + 1) +
           ' is too small to represent. Change the elevation units and use the same units for water levels.');
       }
+      if (value === noData) {
+        elevations[index] = NaN;
+        continue;
+      }
       checkElevation(value, y + 1, x + 1);
       elevations[index] = value;
     }
   }
-  return createGrid(width, height, elevations);
+  return createGrid(width, height, elevations, maxCells, maxDimension);
 }
 
 function earlier(first, second) {
