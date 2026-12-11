@@ -306,6 +306,26 @@ test('map summaries report the target state and grid counts at the requested lev
   assert.equal(withoutLevel.stdout, 'Connects at water level: 1204\n');
 });
 
+test('Float32 route summaries round displayed elevations while keeping exact connection levels', (t) => {
+  const byCell = run(luling, '--source', '10,10', '--target', '100,100');
+  assert.equal(byCell.status, 0, byCell.stderr);
+  assert.match(byCell.stdout, /^Connects at water level: 0\.973$/m);
+  assert.match(byCell.stdout, /^Target elevation: 0\.867$/m);
+
+  const mapArgs = [luling, '--source-xy', '3623773,507375', '--target-xy', '3623953,507195'];
+  const byMap = run(...mapArgs, '--level', '0.9729');
+  assert.equal(byMap.status, 0, byMap.stderr);
+  assert.match(byMap.stdout, /^Connects at water level: 0\.973$/m);
+  assert.match(byMap.stdout, /^Target \(100, 100\) at water level 0\.9729: connected$/m);
+
+  const output = join(scratch(t), 'luling-route.geojson');
+  const exported = run(...mapArgs, '--route-geojson', output);
+  assert.equal(exported.status, 0, exported.stderr);
+  assert.equal(exported.stdout, `Connects at water level 0.973. Wrote ${output}.\n`);
+  const { features: [route] } = JSON.parse(readFileSync(output, 'utf8'));
+  assert.equal(route.properties.first_connection_level, 0.9728107452392578);
+});
+
 test('a map target selects the same Luling route as its cell indices', () => {
   const byCell = run(luling, '--source', '10,10', '--target', '100,100', '--route');
   assert.equal(byCell.status, 0, byCell.stderr);

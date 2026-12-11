@@ -55,7 +55,7 @@ The [usage guide](docs/usage.md) has full commands and example outputs.
 
 ## Input format
 
-See the [CSV format](docs/usage.md#prepare-an-elevation-csv) and [GeoTIFF requirements](docs/usage.md#save-an-ascii-mask).
+See the [CSV format](docs/usage.md#prepare-an-elevation-csv) and [GeoTIFF requirements](docs/usage.md#geotiff-requirements).
 
 ## Limits
 

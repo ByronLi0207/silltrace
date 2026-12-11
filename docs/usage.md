@@ -23,6 +23,8 @@ The [Sherman Island example](../README.md#find-when-water-reaches-a-cell) uses f
 | `--level` | count cells by connection status at this level, with missing elevations counted separately | |
 | `--route` | print the route as CSV instead of the summary | |
 
+The terminal summary rounds the connection level and target elevation to three decimal places. Values that would round to zero use up to three significant digits. The route CSV and GeoJSON keep full precision.
+
 A target with no elevation exits with status `2` for both the summary and `--route`.
 
 ### Let water cross cell corners
@@ -105,9 +107,14 @@ node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --m
 ```
 
 Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData.
-Use a single-band classic GeoTIFF up to 16 MiB, 10,000 cells per side, and 4 million cells total. It accepts Float32 and signed Int16 samples, uncompressed or Deflate. For `--mask`, use a north-up raster with square cells. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
 
-Use a self-contained GeoTIFF with embedded georeferencing for `--mask`. Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
+For `--mask`, use a self-contained, north-up GeoTIFF with square cells and embedded georeferencing. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
+
+## GeoTIFF requirements
+
+Use a single-band classic GeoTIFF up to 16 MiB, 10,000 cells per side, and 4 million cells total. It accepts Float32 and signed Int16 samples, uncompressed or Deflate.
+
+Apply any scale and offset to the elevations, encode missing cells with an embedded NoData value, and disable sparse tiles and strips when exporting. If you only need the elevations, the CSV converter below can read LZW compression and external `.msk` masks.
 
 ## Find a route on a GeoTIFF
 
@@ -323,7 +330,7 @@ The table carries through the optional `crew`, `reach_id`, `access_road`, and `w
 
 ## Screen across a long levee reach
 
-In your GIS, mosaic local DEM tiles with the same projection, pixel size, grid alignment, and vertical reference. Export a single-band GeoTIFF at that resolution. Keep gaps as NoData and include any terrain where water could go around the levee. A long, narrow mosaic can have up to 10,000 cells on a side, within the [GeoTIFF file and cell limits](#save-an-ascii-mask). At 2 US survey ft per cell, 10,000 cells cover about 6.1 km.
+In your GIS, mosaic local DEM tiles with the same projection, pixel size, grid alignment, and vertical reference. Export a single-band GeoTIFF at that resolution. Keep gaps as NoData and include any terrain where water could go around the levee. A long, narrow mosaic can have up to 10,000 cells on a side, within the [GeoTIFF file and cell limits](#geotiff-requirements). At 2 US survey ft per cell, 10,000 cells cover about 6.1 km.
 
 Use that GeoTIFF in [Save first connection levels](#save-first-connection-levels) to write one full-reach raster. Use the same mosaic, inlet coordinates, and neighbor rule in [Screen facilities at several water levels](#screen-facilities-at-several-water-levels) or [Make a dispatch list](#make-a-dispatch-list) to write the facility table. Both commands allow paths across the original tile edges anywhere the mosaic has elevation cells.
 
@@ -374,7 +381,7 @@ console.log(route.level, route.cells.length);   // 2.254 222
 
 This is static connectivity of a surface. It omits water volume, flow, timing, tides, culverts and levee failure. Match the water level and DEM elevation units and vertical reference. A crop can cut off a route that would go around its edge.
 
-Missing cells block water. See the [CSV limits](#prepare-an-elevation-csv) and [GeoTIFF limits](#save-an-ascii-mask).
+Missing cells block water. See the [CSV limits](#prepare-an-elevation-csv) and [GeoTIFF limits](#geotiff-requirements).
 
 ## Run the browser tests
 

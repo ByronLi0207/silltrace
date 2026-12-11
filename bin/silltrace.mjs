@@ -248,7 +248,8 @@ function cell(text, name) {
   const [column, row] = parts.map((part, index) => {
     const value = cellIndexNumber(part);
     if (!Number.isInteger(value) || value < 0 || value >= limits[index]) {
-      fail(`${path}: --${name}, column ${index + 1}: give a whole number ${gridRange}.`, false);
+      const coordinate = index === 0 ? 'first number (grid column)' : 'second number (grid row)';
+      fail(`${path}: --${name}, ${coordinate}: give a whole number from 0 to ${limits[index] - 1} to stay ${gridRange}.`, false);
     }
     return value;
   });
@@ -314,6 +315,11 @@ try {
   if (!noTarget) route = trace(result, target);
 } catch (error) {
   fail(error.message);
+}
+
+function displayedElevation(value) {
+  const rounded = Number(value.toFixed(3));
+  return rounded === 0 ? Number(value.toPrecision(3)) : rounded;
 }
 
 function printLevelCounts(result, level) {
@@ -399,10 +405,11 @@ if (screening) {
     process.stdout.write(routeCsv(grid, route));
   } else {
     writeOutput(outputRoute, 'route-geojson', 'GeoJSON', () => routeGeoJson(result, route, georeferencing, parameters));
-    console.log(`Connects at water level ${route.level}${elevationUnit ? ' ' + elevationUnit : ''}. Wrote ${outputRoute}.`);
+    const unit = elevationUnit ? ` ${elevationUnit}` : '';
+    console.log(`Connects at water level ${displayedElevation(route.level)}${unit}. Wrote ${outputRoute}.`);
   }
 } else if (usesMapCoordinates && !values.details) {
-  console.log(route ? `Connects at water level: ${route.level}`
+  console.log(route ? `Connects at water level: ${displayedElevation(route.level)}`
     : `The target cannot be reached from ${coordinates ? 'any source' : 'the source'} at any water level.`);
   if (level !== undefined) printLevelCounts(result, level);
 } else {
@@ -410,10 +417,10 @@ if (screening) {
     const from = coordinates ? 'any source' : 'the source';
     console.log(`The target cannot be reached from ${from} at any water level.`);
   } else {
-    console.log(`Connects at water level: ${route.level}`);
+    console.log(`Connects at water level: ${displayedElevation(route.level)}`);
     console.log(`Highest cell on the route: ${at(route.bottleneck)}`);
     console.log('To see the route cells, rerun with --route > route.csv and open route.csv.');
-    console.log(`Target elevation: ${grid.elevations[target]}`);
+    console.log(`Target elevation: ${displayedElevation(grid.elevations[target])}`);
     console.log(`Route length: ${route.cells.length} cells`);
   }
   console.log(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);

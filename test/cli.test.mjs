@@ -19,10 +19,18 @@ test('reports the connection level and counts for the bundled terrain', () => {
   assert.match(stdout, /At water level 2: 9562 cells connected/);
 });
 
-test('a cell outside the grid is a usage error', () => {
-  const { status, stderr } = run(grid, '--source', '5,60', '--target', '500,60');
-  assert.equal(status, 2);
-  assert.match(stderr, /inside the 200 x 120 grid/);
+test('out-of-range target coordinates identify each number and its valid range', () => {
+  for (const [target, diagnostic] of [
+    ['500,60', /--target, first number \(grid column\): give a whole number from 0 to 199/],
+    ['150,500', /--target, second number \(grid row\): give a whole number from 0 to 119/],
+  ]) {
+    const { status, stdout, stderr } = run(grid, '--source', '5,60', '--target', target);
+    assert.equal(status, 2);
+    assert.equal(stdout, '');
+    assert.ok(stderr.includes(`${grid}:`));
+    assert.match(stderr, diagnostic);
+    assert.match(stderr, /inside the 200 x 120 grid/);
+  }
 });
 
 test('rejects a nonzero CSV elevation that would round to zero', (t) => {
@@ -53,12 +61,12 @@ test('rejects fractional cell indices even when they round to integers', (t) => 
   assert.equal(source.status, 2, source.stdout);
   assert.equal(source.stdout, '');
   assert.ok(source.stderr.includes(`${path}:`));
-  assert.match(source.stderr, /--source, column 1.*whole number/i);
+  assert.match(source.stderr, /--source, first number \(grid column\).*whole number/i);
 
   const target = run(path, '--source', '0,0', '--target', '1,1e-325');
   assert.equal(target.status, 2, target.stdout);
   assert.equal(target.stdout, '');
-  assert.match(target.stderr, /--target, column 2.*whole number/i);
+  assert.match(target.stderr, /--target, second number \(grid row\).*whole number/i);
 
   const valid = run(path, '--source', '0e-325,0.0', '--target', '0.1e1,10e-1');
   assert.equal(valid.status, 0, valid.stderr);
@@ -190,8 +198,11 @@ test('the uncompressed Float32 DEM reads edge tiles and retains raw elevations',
   assert.equal(cells.flat().filter(value => value === 1).length, 9562);
   const summary = run(shermanTiff, '--source', '5,60', '--target', '150,60', '--level', '2');
   assert.equal(summary.status, 0, summary.stderr);
-  assert.match(summary.stdout, /^Target elevation: -3\.5652084350585938$/m);
+  assert.match(summary.stdout, /^Target elevation: -3\.565$/m);
   assert.match(summary.stdout, /9562 cells connected, 13852 low but isolated, 586 above/);
+  const route = run(shermanTiff, '--source', '5,60', '--target', '150,60', '--route');
+  assert.equal(route.status, 0, route.stderr);
+  assert.match(route.stdout, /^\d+,150,60,-3\.5652084350585938,0,1,0$/m);
 });
 
 test('a Deflate Float32 point raster keeps its fractional NoData and cell alignment', () => {
