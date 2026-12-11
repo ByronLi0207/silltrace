@@ -83,10 +83,11 @@
         <div class="level-control">
           <div class="level-heading">
             <label for="level-slider">Water level</label>
-            <div class="numeric-wrap"><input id="level-number" type="number" min="-1000000000" max="1000000000" step="any" aria-label="Enter water level"><span id="level-units">m</span></div>
+            <div class="numeric-wrap"><input id="level-number" type="text" inputmode="decimal" aria-label="Enter water level" aria-describedby="level-units level-scale level-error"><span id="level-units">m</span></div>
           </div>
           <input id="level-slider" type="range" step="any" aria-label="Water level" aria-describedby="level-scale">
           <div class="level-scale" id="level-scale"><span id="level-min"></span><span id="level-max"></span></div>
+          <p id="level-error" class="level-error" role="status"></p>
         </div>
         <p id="map-help" class="map-help">Select a cell to trace its route. With the map focused, use the arrow keys to move and Enter to apply the active tool.</p>
         <details class="map-help source-tools">

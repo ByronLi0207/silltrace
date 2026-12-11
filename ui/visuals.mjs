@@ -13,6 +13,10 @@ export function format(value) {
   return number.format(value);
 }
 
+export function formatElevation(value) {
+  return String(Number(Math.abs(value) < 0.001 ? value.toPrecision(3) : value.toFixed(3)));
+}
+
 function clamp(value, low, high) {
   return Math.min(high, Math.max(low, value));
 }
@@ -409,6 +413,10 @@ function compactNumber(value) {
 
 function elevationTicks(min, max, count) {
   const ticks = evenlySpaced(min, max, count);
+  const labels = ticks.map(formatElevation);
+  if (new Set(labels).size === ticks.length) {
+    return ticks.map((value, index) => [value, labels[index]]);
+  }
   const last = ticks.length - 1;
   const magnitude = Math.max(Math.abs(min), Math.abs(max));
   let gap = Infinity;

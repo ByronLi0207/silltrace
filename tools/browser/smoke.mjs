@@ -412,6 +412,42 @@ test('the built workbench runs in ' + engine + ' at a Pages subpath', { timeout:
       await expectText(page, '#metadata-status', 'Matched by grid dimensions only');
     }, url, { disableCryptoDigest: true });
 
+    await scenario('water levels display rounded values and accept grouped input within fixed terrain bounds', async (page) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const level = page.getByRole('textbox', { name: 'Enter water level' });
+      const slider = page.locator('#level-slider');
+      for (const outside of ['100', '-18']) {
+        await level.fill(outside);
+        await level.press('Enter');
+        await expectText(page, '#level-error', 'Enter a water level from -17.26 to 31.646 m.');
+        assert.equal(await level.inputValue(), '5.8');
+        assert.equal(await slider.getAttribute('max'), '31.646');
+        assert.equal(await slider.getAttribute('min'), '-17.26');
+      }
+
+      await importCsv(page, 'fractional.csv', '0,5.5\n');
+      await page.locator('#coverage-readout summary').press('Enter');
+      assert.equal(await level.inputValue(), '1.833');
+      await expectText(page, '#profile-note', '1.833 units');
+      await expectText(page, '#coverage-summary', '1.833 units');
+      await level.focus();
+      await level.press('Tab');
+      const downloading = page.waitForEvent('download');
+      await page.locator('#export-button').click();
+      const rows = (await readFile(await (await downloading).path(), 'utf8')).trimEnd().split('\n');
+      assert.equal(Number(rows[1].split(',')[8]), 5.5 / 3);
+
+      await importCsv(page, 'thousands.csv', '0,1500\n');
+      await level.fill('1,250.5');
+      await level.press('Tab');
+      assert.equal(await level.inputValue(), '1250.5');
+      assert.equal(await slider.inputValue(), '1250.5');
+      await level.fill('1,25');
+      await level.press('Tab');
+      await expectText(page, '#level-error', 'Enter a number such as 12.5 or 1,250.5.');
+      assert.equal(await slider.inputValue(), '1250.5');
+    });
+
     await scenario('the inspector preserves adjacent large input elevations', async (page) => {
       for (const [source, threshold] of [
         ['999999990', '999999992'],

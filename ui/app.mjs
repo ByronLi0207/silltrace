@@ -2,7 +2,7 @@ import { MAX_CSV_BYTES, cellClass, parseGrid, solve, trace } from '../src/core.m
 import { connectionCsv, routeCsv } from '../src/export.mjs';
 import { PRESETS, resolvePreset } from '../src/presets.mjs';
 import { MAX_METADATA_BYTES, buildRasterMetadata, parseRasterMetadata, sha256Hex } from '../src/raster-metadata.mjs';
-import { coverageCounts, createMapRenderer, drawCoverage, drawRoute, format, mapCellAt } from './visuals.mjs';
+import { coverageCounts, createMapRenderer, drawCoverage, drawRoute, format, formatElevation, mapCellAt } from './visuals.mjs';
 import { createTerrainWorker, TerrainWorkerUnavailableError } from '../src/worker-client.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -10,6 +10,7 @@ const map = $('terrain-map');
 const renderMap = createMapRenderer(map);
 const levelSlider = $('level-slider');
 const levelNumber = $('level-number');
+const levelError = $('level-error');
 const terrainSelect = $('terrain-select');
 const fileInput = $('file-input');
 const jumpButton = $('jump-button');
@@ -22,6 +23,8 @@ const maxZoom = 16;
 const sourcesPerPage = 30;
 const workerCellThreshold = 50_000;
 const workerByteThreshold = 100_000;
+const levelLimit = 1e9;
+const levelPattern = /^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const cellStates = {
   missing: ['No elevation data', 'neutral'],
   connected: ['Connected at this level', 'connected'],
@@ -115,12 +118,27 @@ function rememberElevationChecksum(grid, bytes) {
   if (globalThis.crypto?.subtle) elevationChecksums.set(grid, sha256Hex(bytes).catch(() => null));
 }
 
-function bounds() {
-  const { grid, level } = state;
-  const low = Math.min(grid.min, level);
-  const high = Math.max(grid.max, level);
-  if (low !== high) return [low, high];
-  return [Math.max(Number(levelNumber.min), low - 1), Math.min(Number(levelNumber.max), high + 1)];
+function bounds({ min, max }) {
+  if (min !== max) return [min, max];
+  return [Math.max(-levelLimit, min - 1), Math.min(levelLimit, max + 1)];
+}
+
+function levelText(value) {
+  const [low, high] = state.levelBounds;
+  // Keep exact limits and distinguish levels on grids with very little relief.
+  if (value === low || value === high || high - low < 0.001) return String(value);
+  const displayed = formatElevation(value);
+  return levelInRange(Number(displayed)) ? displayed : String(value);
+}
+
+function levelInRange(level) {
+  const [low, high] = state.levelBounds;
+  return level >= low && level <= high;
+}
+
+function levelRangeText() {
+  const [low, high] = state.levelBounds;
+  return `${low} to ${high} ${state.units}`;
 }
 
 function solveLocally(grid, sources, neighbors) {
@@ -193,7 +211,7 @@ async function updateScenario(changes, status = '') {
     document.querySelector(`input[name="neighbors"][value="${neighbors}"]`).checked = true;
     if (changes.level !== undefined) {
       state.level = changes.level;
-      state.levelBounds = bounds();
+      levelError.textContent = '';
       updateLevelInputs();
     }
     updateCoordinateInputs();
@@ -235,7 +253,8 @@ function setDataset(data, metadata, solution) {
   state.defaultUnits = units;
   state.dataset = id;
   state.elevationOrder = elevationOrder ?? grid.elevations.filter(Number.isFinite).sort();
-  state.levelBounds = bounds();
+  state.levelBounds = bounds(grid);
+  levelError.textContent = '';
   setLayer('connected');
   document.querySelector('input[name="layer"][value="connected"]').checked = true;
   $('dataset-caption').textContent = caption;
@@ -279,10 +298,10 @@ async function showDataset(data, metadata, request) {
 
 function updateLevelInputs() {
   const [low, high] = state.levelBounds;
-  const value = String(state.level);
+  const value = levelText(state.level);
   levelSlider.min = String(low);
   levelSlider.max = String(high);
-  levelSlider.value = value;
+  levelSlider.value = String(state.level);
   levelSlider.setAttribute('aria-valuetext', `${value} ${state.units}`);
   levelNumber.value = value;
   levelNumber.style.setProperty('--value-chars', `${Math.max(8, value.length + 1)}ch`);
@@ -293,9 +312,7 @@ function updateLevelInputs() {
 
 function setLevel(level) {
   state.level = level;
-  if (level < state.levelBounds[0] || level > state.levelBounds[1]) {
-    state.levelBounds = bounds();
-  }
+  levelError.textContent = '';
   updateLevelInputs();
   requestPaint();
 }
@@ -337,7 +354,7 @@ function renderInspector() {
   const sourceStatus = state.sourceIndices.has(target)
     ? (state.temporarySource ? 'This cell is the temporary source.' : 'This cell is an active source.')
     : 'No source is assigned to this cell.';
-  const routeStatus = route ? ` First connected at ${route.level} ${units}.`
+  const routeStatus = route ? ` First connected at ${levelText(route.level)} ${units}.`
     : noRouteNote.hidden ? '' : ` ${noRouteNote.textContent}`;
   const announcement = `Cell ${coordinates(target)}. ${sourceStatus} ${description}.` +
     routeStatus;
@@ -346,8 +363,8 @@ function renderInspector() {
   $('spill-legend').hidden = state.layer !== 'connected' || !route ||
     route.bottleneck === target || state.sourceIndices.has(route.bottleneck);
   const threshold = $('threshold-value');
-  const thresholdText = route ? String(route.level) : '—';
-  threshold.title = route ? thresholdText : '';
+  const thresholdText = route ? levelText(route.level) : '—';
+  threshold.title = route ? String(route.level) : '';
   threshold.dataset.long = String(thresholdText.length > 9);
   if (route) {
     const numeric = document.createElement('span');
@@ -361,7 +378,7 @@ function renderInspector() {
 
   jumpButton.disabled = !route || level === route.level;
   updateExportControls();
-  $('cell-elevation').textContent = Number.isFinite(z) ? `${z} ${units}` : '—';
+  $('cell-elevation').textContent = Number.isFinite(z) ? `${levelText(z)} ${units}` : '—';
   $('route-detail').textContent = route ? `(${coordinates(route.bottleneck)})` : '—';
   const stats = coverageCounts(state.elevationOrder, state.arrivalOrder, level);
   const valid = state.elevationOrder.length;
@@ -373,13 +390,13 @@ function renderInspector() {
   $('valid-count').textContent = `${format(valid)} valid cells`;
   $('route-count').textContent = route ? `${format(route.cells.length)} cells` : 'No route';
   $('profile-note').textContent = route
-    ? `Dashed teal marks the current water level (${level} ${units}). The amber point marks the first highest cell.`
+    ? `Dashed teal marks the current water level (${levelText(level)} ${units}). The amber point marks the first highest cell.`
     : 'Select a reachable cell to see a route.';
   map.setAttribute('aria-label', `Terrain raster. Selected cell ${coordinates(target)}. ${description}.`);
   $('coverage-chart').setAttribute('aria-label',
     `At the selected level: ${format(stats.connected)} connected cells and ${format(stats.connected + stats.isolated)} cells at or below the water level.`);
   $('profile-chart').setAttribute('aria-label', route
-    ? `Route of ${format(route.cells.length)} cells. Its highest elevation is ${route.level} ${units}.`
+    ? `Route of ${format(route.cells.length)} cells. Its highest elevation is ${levelText(route.level)} ${units}.`
     : 'No route to the selected cell.');
 }
 
@@ -395,13 +412,13 @@ function requestPaint() {
       const { grid, route, units } = state;
       const source = route?.cells[0];
       $('route-summary').textContent = routeSummary
-        ? `The route starts at (${coordinates(source)}) at ${grid.elevations[source]} ${units}. It reaches a low of ${routeSummary.minimum} ${units} and a high of ${route.level} ${units} at step ${routeSummary.spillStep}, cell (${coordinates(route.bottleneck)}). Steps begin at 0.`
+        ? `The route starts at (${coordinates(source)}) at ${levelText(grid.elevations[source])} ${units}. It reaches a low of ${levelText(routeSummary.minimum)} ${units} and a high of ${levelText(route.level)} ${units} at step ${routeSummary.spillStep}, cell (${coordinates(route.bottleneck)}). Steps begin at 0.`
         : 'No route to this cell.';
     }
     if (coverageSummary) {
       const rows = coverageSummary.map(([level, connected, isolated]) => {
         const row = document.createElement('tr');
-        for (const value of [`${level} ${state.units}`, format(connected), format(isolated)]) {
+        for (const value of [`${levelText(level)} ${state.units}`, format(connected), format(isolated)]) {
           row.insertCell().textContent = value;
         }
         return row;
@@ -500,14 +517,24 @@ document.querySelectorAll('input[name="layer"]').forEach((choice) => {
 });
 
 levelSlider.addEventListener('input', () => setLevel(levelSlider.valueAsNumber));
+levelNumber.addEventListener('input', () => { levelError.textContent = ''; });
+levelNumber.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') levelNumber.blur();
+});
 levelNumber.addEventListener('change', () => {
-  if (!levelNumber.validity.valid || !Number.isFinite(levelNumber.valueAsNumber)) {
-    message('Enter a water level from -1,000,000,000 to 1,000,000,000.', true);
+  const text = levelNumber.value.trim();
+  const level = Number(text.replaceAll(',', ''));
+  if (!levelPattern.test(text) || !Number.isFinite(level)) {
+    levelError.textContent = 'Enter a number such as 12.5 or 1,250.5.';
     updateLevelInputs();
     return;
   }
-  message();
-  setLevel(levelNumber.valueAsNumber);
+  if (!levelInRange(level)) {
+    levelError.textContent = `Enter a water level from ${levelRangeText()}.`;
+    updateLevelInputs();
+    return;
+  }
+  setLevel(level);
 });
 
 jumpButton.addEventListener('click', () => {
@@ -672,6 +699,10 @@ $('restore-scenario-button').addEventListener('click', () => {
   const selection = rasterSidecars.get(grid)?.selection;
   if (!selection || calculating) return;
   const { target, sources, waterLevel, neighbors } = selection;
+  if (!levelInRange(waterLevel)) {
+    message(`The saved water level is outside the range for this terrain. In the JSON file, use a level from ${levelRangeText()}, then attach it again.`, true);
+    return;
+  }
   const index = ([column, row]) => row * grid.width + column;
   updateScenario({ target: index(target), sources: sources.map(index), level: waterLevel, neighbors },
     'Scenario restored from GIS metadata.');

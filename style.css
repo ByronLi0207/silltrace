@@ -102,12 +102,13 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .level-heading label { font-size: 14px; font-weight: 600; }
 .numeric-wrap { border: 1px solid #888; border-radius: 3px; display: flex; align-items: center; gap: 2px; padding: 0 7px 0 4px; background: #fff; }
 .numeric-wrap input { width: var(--value-chars, 9ch); min-width: 0; padding: 5px 1px; border: 0; background: transparent; color: var(--text); font: 13px/1.3 var(--mono); text-align: right; appearance: textfield; }
-.numeric-wrap input::-webkit-inner-spin-button { appearance: none; }
 .numeric-wrap span { font: 11px/1.4 var(--mono); color: var(--muted); max-width: 12ch; overflow-wrap: anywhere; }
 #level-slider { width: 100%; margin: 5px 0 1px; height: 23px; display: block; }
 .level-scale { display: flex; justify-content: space-between; gap: 12px; }
 .level-scale span { min-width: 0; overflow-wrap: anywhere; }
 .level-scale span:last-child { text-align: right; }
+.level-error { color: var(--amber); font-size: 13px; }
+.level-error:not(:empty) { margin-top: 5px; }
 .side-stack { display: grid; gap: 20px; min-width: 0; }
 .inspector { padding: 0; }
 .inspector-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
