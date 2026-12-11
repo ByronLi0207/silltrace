@@ -373,6 +373,43 @@ asset_id,work_order,reason
 
 The review list follows the input order. It omits the work order column when every review row has a blank work order. Use `--report dec-coverage.md` to share a Markdown review with the run details above the table.
 
+## Save an inspection GeoPackage
+
+Join a monthly dispatch list and coverage review to the original point inventory with one command. The [fictional January inspection inventory](../examples/luling-jan-inspection.csv) has 96 points for two crews across eight levee transects. It uses the bundled Luling DEM and a rise from 0.9 to 1.05 US survey ft in NAVD88. The station distances in `station_ft` are in feet.
+
+Create the two report CSVs from the same run settings.
+
+```sh
+node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 \
+  --assets examples/luling-jan-inspection.csv --levels 0.9,1.05 --dispatch \
+  --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report jan-dispatch.csv
+node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 \
+  --assets examples/luling-jan-inspection.csv --levels 0.9,1.05 --dispatch --coverage-review \
+  --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report jan-coverage.csv
+```
+
+With `uv` and Python 3.10 or newer, write a new GeoPackage.
+
+```sh
+uv run --script scripts/map_inspection.py examples/luling-jan-inspection.csv \
+  jan-dispatch.csv jan-coverage.csv jan-inspection.gpkg --crs EPSG:3452 \
+  --levels 0.9,1.05 --elevation-unit 'US survey ft' --vertical-datum NAVD88 \
+  --dem luling.tif --source-xy 3623773,507375 --neighbors 4
+```
+
+```text
+48 dispatch points and 8 coverage review points. Wrote jan-inspection.gpkg.
+```
+
+Open `jan-inspection.gpkg` in QGIS and load `dispatch` and `coverage_review`. Both point layers use the inventory CRS and keep the original fields as text, including asset IDs and work orders. The dispatch layer adds `First connection level` as a number. The coverage layer adds `Coverage reason`. The dispatch layer description stores shared run details. These are the first records, with the connection level shown to three decimals.
+
+| Asset ID | Work order | Station (ft) | Gate key | Result |
+| --- | --- | --- | --- | --- |
+| 00005 | EX-WO-2701-0005 | 1040 | EX-K01 | First connects at 1.028 |
+| 00001 | EX-WO-2701-0001 | 1000 | EX-K01 | Missing elevation |
+
+For your own job, use the original inventory and both unedited report CSVs. Give the projected EPSG code of the inventory coordinates. Use `easting_m` and `northing_m` for metres, or `easting_ftUS` and `northing_ftUS` for US survey feet. Copy the water levels, elevation unit, and vertical datum from the screening run. Add the DEM name, inlet coordinates, and neighbor rule to record them in the map. Repeat `--source-xy` for multiple inlets.
+
 ## Map a dispatch list in QGIS
 
 Use `dec-dispatch.csv` from [Make a dispatch list](#make-a-dispatch-list) and the original facility point layer. The example makes a map of the assets assigned for inspection.
