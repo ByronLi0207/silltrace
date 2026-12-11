@@ -51,7 +51,7 @@ Run these commands from the root of the cloned repository. Use new paths for out
 
 The [usage guide](docs/usage.md) has full commands and example outputs.
 
-[Join screening results to facility records in QGIS](docs/usage.md#join-screening-results-in-qgis) or [make a dispatch list](docs/usage.md#make-a-dispatch-list).
+[Join screening results to facility records in QGIS](docs/usage.md#join-screening-results-in-qgis), [make a dispatch list](docs/usage.md#make-a-dispatch-list), or [read the Luling lidar case](docs/case-luling.md).
 
 ## Input format
 

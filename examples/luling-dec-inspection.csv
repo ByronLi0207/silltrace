@@ -1,0 +1,145 @@
+asset_id,easting_ftUS,northing_ftUS,asset_type,reach_id,crew,access_road,work_order,inspection_priority,invert_ft_NAVD88
+00001,3624101,507351,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-001,Routine,
+00002,3623869,507301,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-002,Routine,
+00003,3623971,507299,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-003,High,
+00004,3623859,507381,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-004,Watch,
+00005,3624069,507363,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-005,High,0.75
+00006,3623801,507347,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-006,Watch,
+00007,3623787,507377,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-007,High,
+00008,3623883,507353,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-008,High,0.17
+00009,3623843,507315,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-009,Watch,0.06
+00010,3623859,507347,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-010,Routine,
+00011,3624073,507377,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-011,Watch,
+00012,3623879,507359,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-012,High,
+00013,3623931,507363,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-013,High,
+00014,3624013,507317,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-014,Routine,
+00015,3623783,507375,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-015,High,
+00016,3623931,507279,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-016,Watch,
+00017,3623775,507377,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-017,Watch,
+00018,3623857,507375,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-018,Watch,
+00019,3623885,507289,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-019,High,
+00020,3623873,507353,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-020,Routine,
+00021,3623965,507285,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-021,Watch,-0.19
+00022,3623943,507307,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-022,Routine,
+00023,3623791,507383,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-023,Watch,0.05
+00024,3623813,507341,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-024,Watch,
+00025,3623769,507375,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-025,High,0.42
+00026,3623771,507375,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-026,Routine,
+00027,3623881,507361,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-027,High,
+00028,3623949,507347,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-028,Watch,
+00029,3623833,507367,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-029,Watch,0.72
+00030,3623905,507337,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-030,Watch,-0.12
+00031,3623781,507385,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-031,Routine,
+00032,3623771,507373,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-032,Watch,
+00033,3623829,507337,Pump platform,EX-R01,East crew,Example North Gate Road,EX-WO-2612-033,High,
+00034,3623767,507395,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-034,Watch,
+00035,3623789,507337,Culvert inlet,EX-R01,East crew,Example North Gate Road,EX-WO-2612-035,Routine,-0.09
+00036,3624121,507337,Road low point,EX-R01,East crew,Example North Gate Road,EX-WO-2612-036,Routine,
+00037,3623923,507209,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-037,Watch,
+00038,3624039,507167,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-038,Watch,
+00039,3623967,507239,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-039,High,0.57
+00040,3624107,507165,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-040,Watch,0.48
+00041,3623931,507225,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-041,Routine,
+00042,3624051,507223,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-042,Routine,-0.11
+00043,3624103,507237,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-043,Routine,0.00
+00044,3624019,507217,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-044,High,0.63
+00045,3623951,507169,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-045,Watch,
+00046,3623959,507185,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-046,Routine,
+00047,3623911,507237,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-047,Watch,
+00048,3624101,507167,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-048,Routine,0.42
+00049,3624009,507247,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-049,Watch,0.18
+00050,3623931,507237,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-050,Watch,0.22
+00051,3624087,507195,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-051,Watch,
+00052,3623983,507231,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-052,Routine,1.01
+00053,3623911,507249,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-053,Routine,
+00054,3623995,507257,Road low point,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-054,Routine,
+00055,3623919,507221,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-055,Watch,0.83
+00056,3624061,507177,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-056,Routine,-0.23
+00057,3623923,507175,Road low point,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-057,Routine,
+00058,3624085,507243,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-058,Routine,
+00059,3623935,507163,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-059,Watch,0.99
+00060,3623979,507225,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-060,High,
+00061,3623877,507263,Road low point,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-061,High,
+00062,3623975,507221,Road low point,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-062,High,
+00063,3623933,507191,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-063,Routine,0.86
+00064,3623975,507239,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-064,Routine,-0.31
+00065,3623941,507247,Road low point,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-065,Watch,
+00066,3624093,507207,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-066,Routine,0.09
+00067,3624037,507165,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-067,Routine,0.52
+00068,3623929,507263,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-068,High,
+00069,3624071,507219,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-069,High,
+00070,3623755,507191,Pump platform,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-070,Routine,
+00071,3623773,507195,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-071,Routine,0.53
+00072,3624123,507195,Culvert inlet,EX-R02,East crew,Example Upper Bank Road,EX-WO-2612-072,Watch,0.41
+00073,3623979,507127,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-073,Routine,0.68
+00074,3624057,507143,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-074,High,
+00075,3624007,507089,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-075,Routine,1.07
+00076,3623987,507091,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-076,Routine,
+00077,3623953,507143,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-077,High,
+00078,3624061,507037,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-078,Routine,
+00079,3623973,507107,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-079,High,0.51
+00080,3623963,507129,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-080,Routine,
+00081,3624037,507069,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-081,Routine,0.98
+00082,3624043,507125,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-082,Watch,
+00083,3624037,507053,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-083,High,
+00084,3624101,507075,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-084,Routine,
+00085,3624029,507097,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-085,Watch,
+00086,3623981,507111,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-086,Watch,
+00087,3624025,507131,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-087,Routine,
+00088,3624021,507059,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-088,High,-0.18
+00089,3624035,507123,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-089,High,
+00090,3624015,507083,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-090,High,0.06
+00091,3623973,507153,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-091,Watch,0.74
+00092,3624115,507101,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-092,Watch,
+00093,3623989,507115,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-093,Watch,0.91
+00094,3624069,507043,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-094,Routine,
+00095,3624021,507081,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-095,Routine,1.02
+00096,3624089,507135,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-096,High,
+00097,3624083,507113,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-097,Routine,
+00098,3624101,507079,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-098,Watch,-0.33
+00099,3624051,507079,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-099,Watch,
+00100,3623939,507151,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-100,Watch,
+00101,3624069,507059,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-101,Watch,
+00102,3624009,507089,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-102,Routine,
+00103,3624097,507143,Culvert inlet,EX-R03,East crew,Example Pump Access,EX-WO-2612-103,Watch,0.10
+00104,3624091,507063,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-104,Routine,
+00105,3624051,507083,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-105,Routine,
+00106,3623879,507063,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-106,Watch,
+00107,3623881,507091,Road low point,EX-R03,East crew,Example Pump Access,EX-WO-2612-107,Routine,
+00108,3624125,507091,Pump platform,EX-R03,East crew,Example Pump Access,EX-WO-2612-108,Watch,
+00109,3624089,506991,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-109,Routine,1.10
+00110,3624117,507013,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-110,High,
+00111,3624101,507027,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-111,High,-0.12
+00112,3624083,507019,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-112,High,
+00113,3624085,506997,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-113,Watch,1.15
+00114,3624117,506949,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-114,Watch,
+00115,3624083,507023,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-115,Routine,
+00116,3624095,506945,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-116,High,
+00117,3624087,506987,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-117,High,0.52
+00118,3624119,506945,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-118,Routine,
+00119,3624101,507025,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-119,Watch,-0.06
+00120,3624089,507005,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-120,High,-0.15
+00121,3624075,507015,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-121,Routine,1.05
+00122,3624079,507005,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-122,High,
+00123,3624103,506969,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-123,Routine,
+00124,3624093,507015,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-124,High,0.22
+00125,3624075,507029,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-125,Routine,
+00126,3624111,507013,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-126,High,
+00127,3624035,507025,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-127,Routine,
+00128,3624109,507019,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-128,Watch,1.11
+00129,3624081,506967,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-129,High,
+00130,3624055,507025,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-130,High,
+00131,3624117,507021,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-131,Routine,
+00132,3624085,506967,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-132,High,0.33
+00133,3624097,507015,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-133,Routine,1.04
+00134,3624093,507011,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-134,High,
+00135,3624043,507029,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-135,Watch,
+00136,3624073,506997,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-136,Watch,-0.29
+00137,3624075,506979,Road low point,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-137,High,
+00138,3624051,507019,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-138,High,0.41
+00139,3624107,507021,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-139,Watch,
+00140,3624105,507009,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-140,High,
+00141,3624117,507025,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-141,Watch,
+00142,3623857,506983,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-142,Routine,
+00143,3623877,507021,Pump platform,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-143,Routine,
+00144,3624127,507021,Culvert inlet,EX-R04,West crew,Example Lower Levee Road,EX-WO-2612-144,High,1.08

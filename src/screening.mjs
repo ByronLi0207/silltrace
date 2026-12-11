@@ -217,7 +217,7 @@ function dispatchOrder([leftId, leftCrew, leftReach], [rightId, rightCrew, right
 
 export function dispatchReport({ assets }, result, georeferencing, options) {
   const { baseline, target, elevationUnit, verticalDatum, sourceCoordinates, dem, assetFile,
-    version, mapUnit, format } = options;
+    version, mapUnit, format, coverageReview } = options;
   const { grid, levels } = result;
   const baselineLevel = waterLevelForGrid(grid, baseline);
   const targetLevel = waterLevelForGrid(grid, target);
@@ -226,40 +226,53 @@ export function dispatchReport({ assets }, result, georeferencing, options) {
   for (const asset of assets) {
     const index = assetIndex(asset, grid, georeferencing);
     if (index === -1 || Number.isNaN(grid.elevations[index])) {
-      const status = index === -1 ? STATUS.outside : STATUS.missing;
-      unassessed.push(`${asset.id} (${status})`);
+      const reason = index === -1 ? STATUS.outside : STATUS.missing;
+      unassessed.push([asset.id, asset.dispatchFields.at(-1), reason]);
       continue;
     }
     const threshold = levels[index];
     if (threshold > baselineLevel && threshold <= targetLevel) rows.push([asset.id, ...asset.dispatchFields, threshold]);
   }
-  rows.sort(dispatchOrder);
+  const headers = coverageReview
+    ? (format === 'csv' ? ['asset_id', 'work_order', 'reason'] : ['Asset ID', 'Work order', 'Reason'])
+    : ['Asset ID', ...DISPATCH_FIELDS.map(([, label]) => label), 'First connection level'];
+  const records = coverageReview ? unassessed : rows.sort(dispatchOrder);
+  // When a CSV has no data rows, use the populated input fields for the import header.
+  const valueRows = !records.length && format === 'csv' ? assets.map(({ id, dispatchFields }) =>
+    coverageReview ? [id, dispatchFields.at(-1)] : [id, ...dispatchFields]) : records;
+  const columns = [...headers.keys()].filter(index => index === 0 || index === headers.length - 1
+    || valueRows.some(row => row[index].trim()));
+  const contents = [headers, ...records].map(row => columns.map(index => row[index]));
+  const summary = {
+    count: rows.length,
+    unassessed: unassessed.map(([id, , reason]) => `${id} (${reason})`),
+  };
+  if (format === 'csv') {
+    const lines = contents.map(row => row.map(csvField).join(','));
+    return { ...summary, text: '\uFEFF' + lines.join('\r\n') + '\r\n' };
+  }
+
   const epsg = geoTiffEpsg(georeferencing);
   const metadata = [
-    ['Newly connected assets', `${rows.length} of ${assets.length}`],
+    coverageReview ? ['Assets not assessed', `${unassessed.length} of ${assets.length}`]
+      : ['Newly connected assets', `${rows.length} of ${assets.length}`],
     ['Baseline water level', baseline], ['Target water level', target],
     ['Elevation unit', elevationUnit], ['Vertical datum', verticalDatum], ['Neighbors', result.neighbors],
     [`Source coordinates (${mapUnit})`, sourceCoordinates.map(pair => pair.join(',')).join(' / ')],
     ['Coordinate system', epsg ? `EPSG:${epsg}` : 'See DEM'], ['DEM', dem],
     ['Asset file', assetFile], ['Silltrace version', version],
   ];
-  if (unassessed.length) {
-    metadata.push(['Assets not assessed', unassessed.length], ['Unassessed asset IDs', unassessed.join(', ')]);
-  }
-  const headers = ['Asset ID', ...DISPATCH_FIELDS.map(([, label]) => label), 'First connection level'];
-  const columns = [...headers.keys()].filter(index => index === 0 || index === headers.length - 1
-    || rows.some(row => row[index].trim()));
-  const contents = [headers, ...rows].map(row => columns.map(index => row[index]));
-  if (format === 'csv') {
-    const summary = metadata.map(([label, value]) => `${label}: ${value}`).join(' | ').replace(/[\r\n]/g, ' ');
-    const lines = [[summary], ...contents].map(row => row.map(csvField).join(','));
-    return { count: rows.length, unassessed, text: '\uFEFF' + lines.join('\r\n') + '\r\n' };
+  if (!coverageReview && unassessed.length) {
+    metadata.push(['Assets not assessed', unassessed.length], ['Unassessed asset IDs', summary.unassessed.join(', ')]);
   }
   const line = row => '| ' + row.map(markdownField).join(' | ') + ' |';
   const [header, ...data] = contents;
-  for (const row of data) row[row.length - 1] = displayedElevation(row.at(-1));
+  if (!coverageReview) {
+    for (const row of data) row[row.length - 1] = displayedElevation(row.at(-1));
+  }
   const notes = metadata.map(([label, value]) => `- ${label}: ${markdownField(value)}`);
-  const note = 'First connection levels are rounded to three decimal places after assets are selected.';
-  return { count: rows.length, unassessed, text: [...notes, '', line(header), line(header.map(() => '---')),
-    ...data.map(line), '', note, ''].join('\n') };
+  const footer = coverageReview ? []
+    : ['', 'First connection levels are rounded to three decimal places after assets are selected.'];
+  return { ...summary, text: [...notes, '', line(header), line(header.map(() => '---')),
+    ...data.map(line), ...footer, ''].join('\n') };
 }

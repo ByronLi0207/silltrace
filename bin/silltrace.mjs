@@ -40,6 +40,7 @@ Options:
   --levels <V1,V2>  screen facilities at these comma-separated water levels
   --report <FILE>  write the facility report as .csv or .md
   --dispatch        report only facilities that first connect above the baseline and at or below the target
+  --coverage-review  with --dispatch, report facilities outside the DEM or on cells with no elevation
   --elevation-unit <TEXT>  label the vertical unit, for example m or ft
   --vertical-datum <TEXT>  label the elevation reference, for example "NAVD 88"
   --details          show grid and cell counts for a GeoTIFF mask or map-coordinate summary
@@ -83,6 +84,7 @@ try {
       'route-geojson': { type: 'string' },
       assets: { type: 'string' }, levels: { type: 'string' }, report: { type: 'string' },
       dispatch: { type: 'boolean', default: false },
+      'coverage-review': { type: 'boolean', default: false },
       'elevation-unit': { type: 'string' }, 'vertical-datum': { type: 'string' },
       details: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
@@ -119,6 +121,8 @@ const outputRoute = values['route-geojson'];
 const assetsPath = values.assets;
 const reportPath = values.report;
 const dispatch = values.dispatch;
+const coverageReview = values['coverage-review'];
+if (coverageReview && !dispatch) fail('Use --coverage-review with --dispatch and --levels BASELINE,TARGET.');
 const screening = dispatch || assetsPath !== undefined || reportPath !== undefined;
 const noTarget = mask || thresholdTiff !== undefined || screening;
 const usesMapCoordinates = Boolean(coordinates) || targetCoordinates !== undefined;
@@ -362,12 +366,13 @@ if (screening) {
     if (dispatch) {
       const [baseline, target] = reportLevels;
       const output = dispatchReport(facilityInput, result, georeferencing, {
-        ...options, baseline, target, assetFile: basename(assetsPath), version: packageInfo.version,
+        ...options, baseline, target, coverageReview, assetFile: basename(assetsPath), version: packageInfo.version,
       });
       report = output.text;
-      summary = `${output.count} of ${count} newly connected between ${baseline} and ${target} ${elevationUnit}.`;
       const { length: unassessedCount } = output.unassessed;
-      if (unassessedCount) {
+      summary = coverageReview ? `${unassessedCount} of ${count} not assessed.`
+        : `${output.count} of ${count} newly connected between ${baseline} and ${target} ${elevationUnit}.`;
+      if (!coverageReview && unassessedCount) {
         const reasons = output.unassessed.join(', ').replace(/[\r\n]/g, ' ');
         summary += ` ${unassessedCount} ${unassessedCount === 1 ? 'asset' : 'assets'} not assessed. ${reasons}.`;
       }

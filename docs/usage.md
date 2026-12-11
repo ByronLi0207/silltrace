@@ -322,26 +322,62 @@ Use `easting_ftUS` and `northing_ftUS` for a GeoTIFF with an embedded projected 
 
 Use `--dispatch` with `--levels BASELINE,TARGET` to list assets that first connect as water rises between two levels. An asset joins the list when its first connection level is above the baseline and at or below the target. Asset selection uses the stored elevations before rounding for display.
 
-The [example inspection CSV](../examples/luling-inspection.csv) has 64 fictional culverts, road low points, and pump platforms. The bundled Luling DEM has 2 US survey ft cells and uses NAVD88 for elevations.
+The example has 144 fictional culverts, road low points, and pump platforms across four levee reaches. It uses the bundled Luling DEM with 2 US survey ft cells and elevations in NAVD88. [Example inspection CSV](../examples/luling-dec-inspection.csv)
 
 ```sh
-node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets examples/luling-inspection.csv --levels 0.9,1 --dispatch --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report dispatch.csv
+node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets examples/luling-dec-inspection.csv --levels 0.9,1 --dispatch --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report dec-dispatch.csv
 ```
 
 ```text
-53 of 64 assets newly connected between 0.9 and 1 US survey ft. 1 asset not assessed. DEMO-INS-064 (Outside the DEM). Wrote dispatch.csv.
+56 of 144 assets newly connected between 0.9 and 1 US survey ft. 12 assets not assessed. 00034 (Missing elevation), 00035 (Missing elevation), 00036 (Outside the DEM), 00070 (Missing elevation), 00071 (Missing elevation), 00072 (Outside the DEM), 00106 (Missing elevation), 00107 (Missing elevation), 00108 (Outside the DEM), 00142 (Missing elevation), 00143 (Missing elevation), 00144 (Outside the DEM). Wrote dec-dispatch.csv.
 ```
 
-The UTF-8 CSV opens in Excel. The first record gives the levels, units, and other run details. The table starts on the second record. Skip the first record when importing the table by script. Import key columns as text to keep leading zeros.
-
-The terminal summary and report list any asset IDs that fall outside the DEM or on cells with no elevation. Check those coordinates and the DEM coverage before assigning work.
+The UTF-8 CSV starts with the column names. These are the first two lines.
 
 ```csv
 Asset ID,Crew,Reach ID,Access road,Work order,First connection level
-DEMO-INS-017,Crew A,EX-R02,Example Upper Road,DEMO-WO-2612-017,0.9728107452392578
+00002,East crew,EX-R01,Example North Gate Road,EX-WO-2612-002,0.9728107452392578
 ```
 
-The table carries through the optional `crew`, `reach_id`, `access_road`, and `work_order` fields. It omits columns with no values among the selected assets. Rows are sorted by crew, reach, and asset ID, with blank crew or reach values last within each group. Use a `.md` report path for a Markdown table with first connection levels rounded to three decimal places. Check access and site conditions before assigning work.
+The table carries through the optional `crew`, `reach_id`, `access_road`, and `work_order` fields. Fill those fields on each asset to keep all six columns on monthly imports. Empty optional columns are omitted. When a CSV has no matches, it keeps a header with the populated input fields. Rows are sorted by crew, reach, and asset ID, with blank crew or reach values last within each group.
+
+To send the list to a crew, use `--report dec-dispatch.md` for Markdown. It records the DEM, facility file, inlet, neighbor rule, app version, both levels, unit, and datum above the table. The first connection level for `00002` appears as `0.973` US survey ft. Check access and site conditions before assigning work.
+
+### Import dispatch IDs as text in Excel
+
+1. In Excel, open **Data → Get Data** and choose **From Text/CSV**. Open `dec-dispatch.csv`. Use UTF-8 and a comma delimiter.
+2. Choose **Transform Data** to open Power Query. Remove the automatic **Changed Type** step if it is present. Set `Asset ID` to **Text** and `First connection level` to **Decimal Number**. Set `Work order` to **Text** if it holds numeric codes. Check that `00002` keeps its zeros. [Excel text import guide](https://support.microsoft.com/en-us/excel/keeping-leading-zeros-and-large-numbers)
+3. Choose **Close & Load**. For the next month, write a new CSV and put it at the same path. Use **Data → Refresh** to reuse the import settings.
+
+### Review facilities with missing coverage
+
+Use `--coverage-review` with the same dispatch inputs to write a separate review list. It gives the original IDs, work orders, and reasons for assets with no assessment. `Missing elevation` means the point is inside the DEM on a NoData cell. `Outside the DEM` means the point falls beyond the grid. Check DEM coverage for the first group. Check coordinates and tile boundaries for the second group.
+
+```sh
+node bin/silltrace.mjs examples/luling.tif --source-xy 3623773,507375 --assets examples/luling-dec-inspection.csv --levels 0.9,1 --dispatch --coverage-review --elevation-unit 'US survey ft' --vertical-datum NAVD88 --report dec-coverage.csv
+```
+
+```text
+12 of 144 assets not assessed. Wrote dec-coverage.csv.
+```
+
+```csv
+asset_id,work_order,reason
+00034,EX-WO-2612-034,Missing elevation
+00035,EX-WO-2612-035,Missing elevation
+00036,EX-WO-2612-036,Outside the DEM
+```
+
+The review list follows the input order. It omits the work order column when every review row has a blank work order. Use `--report dec-coverage.md` to share a Markdown review with the run details above the table.
+
+## Map a dispatch list in QGIS
+
+Use `dec-dispatch.csv` from [Make a dispatch list](#make-a-dispatch-list) and the original facility point layer. The example makes a map of the assets assigned for inspection.
+
+1. For the example, open [the fictional facility CSV](../examples/luling-dec-inspection.csv) as **Delimited Text**. Choose **Point coordinates**, set X to `easting_ftUS` and Y to `northing_ftUS`, and set the geometry CRS to EPSG:3452. Set `asset_id` to **Text** in the preview before adding the layer. If your facility points are already in QGIS, use that layer and check that its key is text. [QGIS CSV import settings](https://docs.qgis.org/3.44/en/docs/user_manual/managing_data_source/opening_data.html#importing-a-delimited-text-file)
+2. Open `dec-dispatch.csv` as **Delimited Text** with **No geometry**. Keep the first record as the header and leave **Detect field types** on. Set `Asset ID` to **Text** in the preview so keys keep their leading zeros. Turn on **Watch file** if you replace the CSV at the same path each month.
+3. In the Processing Toolbox, open **Join attributes by field value**. Use the facility points as the first layer and the dispatch table as the second. Match `asset_id` to `Asset ID`. Copy only `First connection level` and select **Discard records which could not be joined**. This keeps the matching points with their original `work_order` and `access_road`. [QGIS join settings](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeneral.html#join-attributes-by-field-value)
+4. Right-click the joined layer and choose **Export → Save Features As**. Set the format to **GeoPackage**, save as `dec-dispatch.gpkg`, and keep EPSG:3452 for the example. Check the attribute table for 56 points. Asset `00037` should show work order `EX-WO-2612-037` and `Example Upper Bank Road`. Run the join again for each new dispatch list to save a fresh map. [QGIS layer export](https://docs.qgis.org/3.44/en/docs/user_manual/managing_data_source/create_layers.html#creating-new-layers-from-an-existing-layer)
 
 ## Screen across a long levee reach
 
