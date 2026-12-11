@@ -220,7 +220,10 @@ function readSamples(bytes, directory, littleEndian, width, height) {
     throw new Error('GeoTIFF elevations must be Float32 or signed Int16.');
   }
   const compression = scalar(TAG.compression, 1);
-  if (![1, 8, 32946].includes(compression)) throw new Error('GeoTIFF compression must be None or Deflate.');
+  if (![1, 8, 32946].includes(compression)) {
+    throw new Error('GeoTIFF compression must be None or Deflate. Re-export with Deflate compression '
+      + '(GDAL: gdal_translate -co COMPRESS=DEFLATE input.tif output.tif).');
+  }
   const predictor = scalar(TAG.predictor, 1);
   if (predictor !== 1 && predictor !== (floating ? 3 : 2)) {
     throw new Error('Unsupported GeoTIFF predictor for the elevation sample type.');

@@ -74,6 +74,21 @@ function assertRegistration(input, output, preserveNoData = true) {
   }
 }
 
+test('the CLI gives a conversion command for LZW-compressed GeoTIFFs', (t) => {
+  const directory = scratch(t);
+  const input = join(directory, 'lzw-dem.tif');
+  const { bytes, data, little, tags } = tiff(drainage);
+  // Change only the compression tag so the CLI must reject it before decoding.
+  data.setUint16(tags.get(259).offset, 5, little);
+  writeFileSync(input, bytes);
+
+  const { status, stdout, stderr } = run(input, '--source-xy', '608451,5442099',
+    '--level', '1203', '--mask-tif', join(directory, 'mask.tif'));
+  assert.equal(status, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /GeoTIFF compression must be None or Deflate.*gdal_translate -co COMPRESS=DEFLATE input\.tif output\.tif/);
+});
+
 test('a 700 by 700 DEM preserves its cells, berm, and registration in both GeoTIFF outputs', (t) => {
   const directory = scratch(t);
   const input = join(directory, 'work-area.tif');
