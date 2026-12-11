@@ -1,0 +1,7 @@
+assetid,POINT_X,POINT_Y,asset_type,inspection_date,crew,access_road,work_order
+PK-001,608453,5442099,Trail drain,2026-12-04,North crew,West service loop,PK-WO-241
+PK-002,608459,5442093,Culvert inlet,2026-12-04,East crew,East service loop,PK-WO-242
+PK-003,608461,5442095,Outfall,2026-12-04,East crew,East service loop,PK-WO-243
+PK-004,608461,5442093,Boardwalk drain,2026-12-04,East crew,Boardwalk access,PK-WO-244
+PK-005,608463,5442095,Entrance catch basin,2026-12-04,East crew,East entrance,PK-WO-245
+PK-006,608455,5442099,Maintenance yard drain,2026-12-04,North crew,West service loop,PK-WO-246

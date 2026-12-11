@@ -296,6 +296,20 @@ Silltrace rejects asset IDs that start with `=`, `+`, `-`, or `@` or their full-
 
 Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. The CSV includes the report metadata on each row and skips columns that are empty for the whole report. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
 
+For an ArcGIS export, `assetid` is accepted when `asset_id` is absent. When the CSV has no easting or northing fields, use `POINT_X` and `POINT_Y` together and calculate both in the DEM's projected CRS and horizontal units.
+
+Screen the [fictional park drainage inventory](../examples/park-drainage-assets.csv) with its original field names.
+
+```sh
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 \
+  --assets examples/park-drainage-assets.csv --levels 1203,1204 \
+  --elevation-unit m --vertical-datum 'Example datum' --report park-screening.csv
+```
+
+```text
+6 assets screened at 2 water levels. Wrote park-screening.csv.
+```
+
 ### Join screening results in QGIS
 
 Add the screening results to your facility layer in QGIS.

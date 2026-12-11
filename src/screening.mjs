@@ -76,21 +76,28 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
     }
     columns.set(name, index);
   }
-  if (!columns.has('asset_id')) {
+  const idName = columns.has('asset_id') ? 'asset_id' : 'assetid';
+  const idColumn = columns.get(idName);
+  if (idColumn === undefined) {
     throw new Error(`${path}: line ${header.line}, column ${names.length + 1}: add an asset_id column to the header.`);
   }
-  for (const [axis, name] of [['easting', xName], ['northing', yName]]) {
-    if (columns.has(name.toLowerCase())) continue;
-    const other = names.findIndex(field => field === axis || field.startsWith(`${axis}_`));
+  const axes = [['easting', xName], ['northing', yName]];
+  const namedColumns = axes.map(([axis]) => names.findIndex(field => field === axis || field.startsWith(`${axis}_`)));
+  const pointColumns = ['point_x', 'point_y'].map(name => columns.get(name));
+  // Keep explicit coordinate fields together, including when a header has the wrong unit.
+  const usePointPair = namedColumns.every(index => index < 0) && pointColumns.every(index => index !== undefined);
+  const [xColumn, yColumn] = usePointPair ? pointColumns : axes.map(([, name], index) => {
+    const exact = columns.get(name.toLowerCase());
+    if (exact !== undefined) return exact;
+    const other = namedColumns[index];
     const column = other < 0 ? names.length + 1 : other + 1;
     throw new Error(`${path}: line ${header.line}, column ${column}: add a ${name} column with coordinates in ${unit} in the DEM CRS.`);
-  }
+  });
+  const xLabel = usePointPair ? header.fields[xColumn].trim() : xName;
+  const yLabel = usePointPair ? header.fields[yColumn].trim() : yName;
 
   const ids = new Set();
   const assets = [];
-  const idColumn = columns.get('asset_id');
-  const xColumn = columns.get(xName.toLowerCase());
-  const yColumn = columns.get(yName.toLowerCase());
   const typeColumn = columns.get('asset_type');
   const usesInspectionDate = !columns.has('survey_date') && columns.has('inspection_date');
   const dateColumn = columns.get(usesInspectionDate ? 'inspection_date' : 'survey_date');
@@ -105,7 +112,7 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
       throw new Error(`${location(names.length)}: extra field. Quote values with commas, including thousands separators.`);
     }
     const id = fields[idColumn];
-    const idLocation = `${location(idColumn)} (asset_id)`;
+    const idLocation = `${location(idColumn)} (${idName})`;
     if (!id.trim()) throw new Error(`${idLocation}: enter an asset ID.`);
     if (ids.has(id)) throw new Error(`${idLocation}: duplicate asset ID. Give each asset a unique ID.`);
     if (FORMULA.test(id)) {
@@ -114,8 +121,8 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
     ids.add(id);
     assets.push({
       id,
-      x: coordinate(fields[xColumn], `${location(xColumn)} (${xName})`, unit),
-      y: coordinate(fields[yColumn], `${location(yColumn)} (${yName})`, unit),
+      x: coordinate(fields[xColumn], `${location(xColumn)} (${xLabel})`, unit),
+      y: coordinate(fields[yColumn], `${location(yColumn)} (${yLabel})`, unit),
       type: fields[typeColumn] ?? '',
       date: fields[dateColumn] ?? '',
       ...(dispatch && { dispatchFields: dispatchColumns.map(index => fields[index] ?? '') }),

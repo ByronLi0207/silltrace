@@ -17,6 +17,39 @@ test('asset CSV accepts export headers, quoted thousands, blank rows and dates',
   ]);
 });
 
+test('asset CSV uses ArcGIS assetid only when asset_id is absent', () => {
+  const coordinates = 'easting_m,northing_m';
+  const exported = `assetid,${coordinates}\n00023,608459,5442093`;
+  assert.equal(parseAssets(exported, 'assets.csv').assets[0].id, '00023');
+
+  const both = `assetid,asset_id,${coordinates}`;
+  assert.equal(parseAssets(`${both}\nOLD-23,00023,608459,5442093`, 'assets.csv').assets[0].id, '00023');
+  assert.throws(() => parseAssets(`${both}\nOLD-23,,608459,5442093`, 'assets.csv'),
+    /line 2, column 2 \(asset_id\): enter an asset ID/);
+  assert.throws(() => parseAssets(`${exported}\n00023,608461,5442093`, 'assets.csv'),
+    /line 3, column 1 \(assetid\): duplicate asset ID/);
+});
+
+test('asset CSV uses an ArcGIS POINT_X and POINT_Y pair only in place of easting and northing', () => {
+  const exported = 'asset_id,POINT_X,POINT_Y\nPK-002,608459,5442093';
+  const [{ x, y }] = parseAssets(exported, 'assets.csv').assets;
+  assert.deepEqual([x, y], [608459, 5442093]);
+
+  const feet = 'asset_id,POINT_X,POINT_Y\nST-1,3623953,507195';
+  assert.deepEqual(parseAssets(feet, 'assets.csv', 'US survey ft').assets[0],
+    { id: 'ST-1', x: 3623953, y: 507195, type: '', date: '' });
+
+  const both = 'asset_id,POINT_X,POINT_Y,easting_m,northing_m\nPK-002,0,0,608459,5442093';
+  assert.deepEqual(parseAssets(both, 'assets.csv').assets, parseAssets(exported, 'assets.csv').assets);
+  assert.throws(() => parseAssets(both.replace('608459,5442093', ',5442093'), 'assets.csv'),
+    /line 2, column 4 \(easting_m\): coordinate is blank/);
+  assert.throws(() => parseAssets(both.replaceAll('northing_m', 'northing_ftUS'), 'assets.csv'),
+    /line 1, column 5: add a northing_m column/);
+  assert.throws(() => parseAssets('asset_id,POINT_X\nPK-002,608459', 'assets.csv'), /add a easting_m column/);
+  assert.throws(() => parseAssets(exported.replace('5442093', ''), 'assets.csv'),
+    /line 2, column 3 \(POINT_Y\): coordinate is blank/);
+});
+
 test('asset CSV errors locate the field and say how to repair it', () => {
   const badInputs = [
     ['asset_id,easting_m\nST-1,1250', /line 1, column 3.*add.*northing_m/i],
