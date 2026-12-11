@@ -79,7 +79,8 @@ jobs:
 
   terrain-python:
     if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-24.04-arm
+    # Fiona 1.10.1 publishes Linux wheels for x64.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       UV_PYTHON_INSTALL_DIR: .artifacts/uv-python
@@ -87,20 +88,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.11.26"
-          checksum: befa1a59c91e96eb601b0fd9a97c03dd666f17baba644b2b4db9c59a767e387e
+          checksum: 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
           enable-cache: true
           cache-local-path: .artifacts/uv-cache
           cache-dependency-glob: .github/workflows/ci.yml
-      - name: Install converter test dependencies
+      - name: Install Python test dependencies
         run: |
           uv venv --python 3.13 .artifacts/terrain-python
-          uv pip install --python .artifacts/terrain-python/bin/python --only-binary :all: rasterio==1.4.4 numpy==2.2.6
-      - name: Replay the bundled TIFF and test GeoTIFF conversion
+          uv pip install --python .artifacts/terrain-python/bin/python --only-binary :all: \
+            rasterio==1.4.4 numpy==2.2.6 fiona==1.10.1
+      - name: Replay the bundled TIFF
         run: |
           .artifacts/terrain-python/bin/python -B scripts/geotiff_to_csv.py \
             data/source/sherman-island-3dep.tif .artifacts/sherman-island-replay.csv --decimals 3
           cmp data/sherman-island.csv .artifacts/sherman-island-replay.csv
-          .artifacts/terrain-python/bin/python -B test/geotiff_converter_test.py
+      - name: Run Python tests
+        run: .artifacts/terrain-python/bin/python -B -m unittest discover -s test -p '*_test.py' -v
