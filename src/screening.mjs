@@ -81,7 +81,7 @@ export function parseAssets(text, path, mapUnit = 'm', { dispatch = false } = {}
     }
     columns.set(name, index);
   }
-  const idName = columns.has('asset_id') ? 'asset_id' : 'assetid';
+  const idName = ['asset_id', 'assetid', 'facilityid'].find(name => columns.has(name));
   const idColumn = columns.get(idName);
   if (idColumn === undefined) {
     throw new Error(`${path}: line ${header.line}, column ${names.length + 1}: add an asset_id column to the header.`);

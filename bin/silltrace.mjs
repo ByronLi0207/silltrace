@@ -22,7 +22,7 @@ process.stdout.on('error', (error) => {
 const usage = `Usage:
   silltrace GRID --source COL,ROW --target COL,ROW [options]
   silltrace GRID --source-xy X,Y --target-xy X,Y [options]
-  silltrace GRID --source COL,ROW --level VALUE --mask [--neighbors 4|8]
+  silltrace GRID --source COL,ROW --level VALUE --mask [--neighbors 4|8] [--details]
   silltrace GRID.tif --source-xy X,Y --level VALUE --mask-tif FILE [options]
   silltrace GRID.tif --source-xy X,Y --threshold-tif FILE [options]
   silltrace GRID.tif --source-xy X,Y --assets FILE --levels V1,V2 --report FILE [options]
@@ -50,7 +50,7 @@ Options:
   --coverage-review  with --dispatch, report facilities outside the DEM or on cells with no elevation
   --elevation-unit <TEXT>  label the vertical unit, for example m or ft
   --vertical-datum <TEXT>  label the elevation reference, for example "NAVD 88"
-  --details          show grid and cell counts for a GeoTIFF mask or map-coordinate summary
+  --details          show grid and cell counts for a mask or map-coordinate summary
   --help             show this message
 `;
 
@@ -197,6 +197,11 @@ const level = values.level === undefined ? undefined : Number(values.level);
 if (level !== undefined && (!values.level.trim() || !Number.isFinite(level))) {
   fail('--level must be a number. Use a decimal point for fractions, as in --level 1.25.', false);
 }
+if (values.mask && values.details) {
+  const key = decimalKey(values.level.trim());
+  if (key === undefined) fail('--level must be a decimal number for an ASCII mask with details.', false);
+  if (level === 0 && key !== '0') fail('--level is too small to represent.', false);
+}
 if (!screening && values.levels !== undefined) fail('Use --levels with --assets and --report.');
 
 let reportFormat, reportLevels;
@@ -310,10 +315,14 @@ function mapPoint(text, location) {
       value = value.slice(1, -1).trim();
       if (grouped.test(value)) value = value.replaceAll(',', '');
     }
-    if (!decimal.test(value) || !Number.isFinite(Number(value))) {
+    const parsed = Number(value);
+    if (!decimal.test(value) || !Number.isFinite(parsed)) {
       fail(`${location}, column ${column} (${axis}): expected a finite number. Give X,Y in the DEM CRS.`, false);
     }
-    return Number(value);
+    if (parsed === 0 && decimalKey(value) !== '0') {
+      fail(`${location}, column ${column} (${axis}): coordinate is too small to represent.`, false);
+    }
+    return parsed;
   }
 
   const x = number(first, 1, 'X');
@@ -384,6 +393,14 @@ function printLevelCounts(result, level) {
     + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
 }
 
+function printMaskDetails(counts, print) {
+  const cells = counts.connected === 1 ? 'cell' : 'cells';
+  print(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);
+  print(`Source cells: ${result.sources.map(at).join(', ')}`);
+  print(`${counts.connected} ${cells} connected, `
+    + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
+}
+
 function writeOutput(output, option, type, content, raster = false) {
   try {
     if (raster) {
@@ -446,10 +463,7 @@ if (screening) {
   const cells = counts.connected === 1 ? 'cell' : 'cells';
   console.log(`${counts.connected} ${cells} connected at water level ${level}. Wrote ${outputTiff}.`);
   if (values.details) {
-    console.log(`Grid: ${grid.width} x ${grid.height} cells, ${neighbors} neighbors`);
-    console.log(`Source cells: ${result.sources.map(at).join(', ')}`);
-    console.log(`${counts.connected} ${cells} connected, `
-      + `${counts.isolated} low but isolated, ${counts.above} above the water, ${counts.missing} missing elevation`);
+    printMaskDetails(counts, console.log);
     const horizontalUnit = geoTiffMapUnit(georeferencing);
     if (horizontalUnit && horizontalUnit !== 'degrees') {
       const area = counts.connected * Math.abs(georeferencing.determinant);
@@ -459,6 +473,10 @@ if (screening) {
   }
 } else if (values.mask) {
   process.stdout.write(asciiMask(result, level, placement));
+  if (values.details) {
+    console.error(`Water level: ${level}`);
+    printMaskDetails(summarize(result, level), console.error);
+  }
 } else if (values.route || outputRoute !== undefined) {
   if (!route) {
     const from = listsSources ? 'any source' : `source cell ${at(source)}`;

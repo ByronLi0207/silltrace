@@ -205,6 +205,20 @@ test('the CLI screens the same asset at each water level and writes CSV or Markd
   assert.equal(readFileSync(csv, 'utf8'), csvText);
 });
 
+test('the CLI screens a manhole export using its facility IDs instead of object IDs', (t) => {
+  const directory = scratch(t);
+  const assets = fileURLToPath(new URL('../examples/sewer-manhole-export.csv', import.meta.url));
+  const output = join(directory, 'sewer-screening.csv');
+  const report = run(drainage, '--source-xy', '608451,5442099', '--assets', assets,
+    '--levels', '1203,1204', '--elevation-unit', 'm', '--vertical-datum', 'Example datum', '--report', output);
+  assert.equal(report.status, 0, report.stderr);
+  assert.match(report.stdout, /^3 assets screened at 2 water levels\./);
+  const rows = readFileSync(output, 'utf8');
+  assert.match(rows, /^00072,608459,5442093,1201,1204,1203,Low but isolated,/m);
+  assert.match(rows, /^00072,608459,5442093,1201,1204,1204,Connected,/m);
+  assert.match(rows, /^00073,608449,5442099,,,1204,Outside the DEM,/m);
+});
+
 test('the CLI screens an unmodified GDAL point CSV export', (t) => {
   const directory = scratch(t);
   const assets = join(directory, 'plots.csv');

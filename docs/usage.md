@@ -130,6 +130,21 @@ Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here).
 
 For `--mask`, use a self-contained, north-up GeoTIFF with square cells and embedded georeferencing, or an ESRI ASCII grid. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
 
+Add `--details` to send the stage, source cells, and four class counts to standard error. The ASCII mask still goes to standard output, so the two files can be captured in one run.
+
+```sh
+node bin/silltrace.mjs examples/quarry-pit.asc --source-xy 608451,5442095 \
+  --source-xy 608461,5442095 --level 32 --mask --details > pit-mask.asc 2> pit-tally.txt
+```
+
+```text
+Water level: 32
+Grid: 7 x 3 cells, 4 neighbors
+Source cells: (0, 0), (5, 0)
+7 cells connected, 3 low but isolated, 10 above the water, 1 missing elevation
+Input NoData: -9999 (NODATA_VALUE)
+```
+
 ## GeoTIFF requirements
 
 Use a single-band classic GeoTIFF up to 16 MiB, 10,000 cells per side, and 4 million cells total. The CLI accepts Float32 and signed Int16 samples in uncompressed, LZW, and Deflate files.
@@ -316,7 +331,19 @@ Silltrace rejects asset IDs that start with `=`, `+`, `-`, or `@` or their full-
 
 Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. The CSV includes the report metadata on each row and skips columns that are empty for the whole report. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
 
-For an ArcGIS export, `assetid` is accepted when `asset_id` is absent. When the CSV has no easting or northing fields, use `POINT_X` and `POINT_Y` together and calculate both in the DEM's projected CRS and horizontal units.
+For an ArcGIS export, Silltrace uses `asset_id` first, then `assetid`, then `FACILITYID`. A blank ID in the selected column is an error. When the CSV has no easting or northing fields, use `POINT_X` and `POINT_Y` together and calculate both in the DEM's projected CRS and horizontal units.
+
+The [sewer manhole example](../examples/sewer-manhole-export.csv) keeps the inventory's `FACILITYID` values, including `00072`, in the report's `Asset ID` column.
+
+```sh
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 \
+  --assets examples/sewer-manhole-export.csv --levels 1203,1204 \
+  --elevation-unit m --vertical-datum 'Example datum' --report sewer-screening.csv
+```
+
+```text
+3 assets screened at 2 water levels. Wrote sewer-screening.csv.
+```
 
 Screen the [fictional park drainage inventory](../examples/park-drainage-assets.csv) with its original field names.
 
@@ -466,6 +493,27 @@ Open `jan-inspection.gpkg` in QGIS and load `dispatch` and `coverage_review`. Bo
 | 00001 | EX-WO-2701-0001 | 1000 | EX-K01 | Missing elevation |
 
 For your own job, use the original inventory and both unedited report CSVs. Unnamed columns at the right edge of the inventory can be left in place if all their cells are blank. Give the projected EPSG code of the inventory coordinates. Use `easting_m` and `northing_m` for metres, or `easting_ftUS` and `northing_ftUS` for US survey feet. Copy the water levels, elevation unit, and vertical datum from the screening run. Add the DEM name, inlet coordinates, and neighbor rule to record them in the map. Repeat `--source-xy` for multiple inlets.
+
+The mapper also accepts GDAL's `GEOMETRY=AS_XY` export with `asset_id` and a complete `X,Y` pair when easting, northing, `POINT_X`, and `POINT_Y` fields are absent. Export in the DEM's CRS and use decimal points without digit grouping in `X,Y`.
+
+Use the [fictional port electrical inventory](../examples/port-electrical-export.csv) for all three steps.
+
+```sh
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 \
+  --assets examples/port-electrical-export.csv --levels 1203,1204 --dispatch \
+  --elevation-unit m --vertical-datum 'Example datum' --report port-dispatch.csv
+node bin/silltrace.mjs examples/drainage-basin.tif --source-xy 608451,5442099 \
+  --assets examples/port-electrical-export.csv --levels 1203,1204 --dispatch --coverage-review \
+  --elevation-unit m --vertical-datum 'Example datum' --report port-coverage.csv
+uv run --script scripts/map_inspection.py examples/port-electrical-export.csv \
+  port-dispatch.csv port-coverage.csv port-inspection.gpkg --crs EPSG:26910 \
+  --levels 1203,1204 --elevation-unit m --vertical-datum 'Example datum' \
+  --dem drainage-basin.tif --source-xy 608451,5442099 --neighbors 4
+```
+
+```text
+1 dispatch point and 2 coverage review points. Wrote port-inspection.gpkg.
+```
 
 ## Map a dispatch list in QGIS
 

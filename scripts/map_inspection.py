@@ -66,12 +66,12 @@ def name_key(header):
     return re.sub(r"[()\s_]+", "_", header.strip().lower()).strip("_")
 
 
-def read_table(path, required, *, allow_blank_tail=False):
+def read_table(path, required, *, coordinate_headers=()):
     records = csv_records(path)
     line, headers = next(records, (1, []))
     headers = [header.strip() for header in headers]
     width = len(headers)
-    if allow_blank_tail:
+    if coordinate_headers:
         while headers and not headers[-1]:
             headers.pop()
     columns = {}
@@ -81,7 +81,12 @@ def read_table(path, required, *, allow_blank_tail=False):
             location = csv_location(path, line, index + 1)
             raise ValueError(f"{location}: give this field a nonempty, unique header.")
         columns[key] = index
-    for header in required:
+    if coordinate_headers and "x" in columns and "y" in columns:
+        has_other_axes = any(key in {"easting", "northing", "point_x", "point_y"}
+                             or key.startswith(("easting_", "northing_")) for key in columns)
+        if not has_other_axes:
+            columns.update(zip(map(name_key, coordinate_headers), (columns["x"], columns["y"])))
+    for header in (*required, *coordinate_headers):
         if name_key(header) not in columns:
             location = csv_location(path, line, len(headers) + 1)
             raise ValueError(f"{location}: add the missing {header} column to the header.")
@@ -106,14 +111,17 @@ def read_table(path, required, *, allow_blank_tail=False):
     return headers, columns, rows
 
 
-def number(field, location, unit=""):
+def number(field, location, unit="", *, allow_grouping=True):
     value = field.strip()
-    if THOUSANDS.fullmatch(value):
+    if allow_grouping and THOUSANDS.fullmatch(value):
         value = value.replace(",", "")
-    if not DECIMAL.fullmatch(value) or not math.isfinite(float(value)):
-        raise ValueError(f'{location}: use a finite number{unit} with a decimal point. '
-                         'Quote values with thousands separators, as in "1,250.5".')
-    return float(value)
+    parsed = float(value) if DECIMAL.fullmatch(value) else math.nan
+    if not math.isfinite(parsed):
+        hint = ' Quote values with thousands separators, as in "1,250.5".' if allow_grouping else ''
+        raise ValueError(f"{location}: use a finite number{unit} with a decimal point.{hint}")
+    if parsed == 0 and re.search(r"[1-9]", re.split(r"[eE]", value, maxsplit=1)[0]):
+        raise ValueError(f"{location}: the number is too small to represent.")
+    return parsed
 
 
 def map_crs(label):
@@ -133,13 +141,15 @@ def map_crs(label):
 
 
 def inventory(path, suffix, unit):
-    x_header, y_header = f"easting_{suffix}", f"northing_{suffix}"
-    headers, columns, rows = read_table(path, ("asset_id", x_header, y_header), allow_blank_tail=True)
-    axes = [columns[name_key(header)] for header in (x_header, y_header)]
+    coordinate_headers = (f"easting_{suffix}", f"northing_{suffix}")
+    headers, columns, rows = read_table(path, ("asset_id",), coordinate_headers=coordinate_headers)
+    axes = [columns[name_key(header)] for header in coordinate_headers]
+    allow_grouping = name_key(headers[axes[0]]) != "x"
     points = {}
     for asset_id, (line, fields) in rows.items():
         xy = tuple(number(fields[index],
-                          f"{csv_location(path, line, index + 1)} ({headers[index]})", f" in {unit}")
+                          f"{csv_location(path, line, index + 1)} ({headers[index]})", f" in {unit}",
+                          allow_grouping=allow_grouping)
                    for index in axes)
         points[asset_id] = {
             "geometry": {"type": "Point", "coordinates": xy},

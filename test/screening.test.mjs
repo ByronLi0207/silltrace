@@ -30,6 +30,40 @@ test('asset CSV uses ArcGIS assetid only when asset_id is absent', () => {
     /line 3, column 1 \(assetid\): duplicate asset ID/);
 });
 
+test('ArcGIS FACILITYID preserves an inventory key in a one-record export', () => {
+  const exported = '\uFEFFOBJECTID,POINT_Y,FACILITYID,POINT_X\r\n'
+    + '17,5442099,\u00c9G-00071,"608,451"\r\n';
+  assert.deepEqual(parseAssets(exported, 'manholes.csv').assets,
+    [{ id: '\u00c9G-00071', x: 608451, y: 5442099, type: '', date: '' }]);
+});
+
+test('ArcGIS FACILITYID yields to the selected asset ID column even when it is blank', () => {
+  const path = 'manholes.csv';
+  const legacy = 'FACILITYID,POINT_X,assetid,POINT_Y\r\n';
+  const explicit = 'FACILITYID,POINT_X,assetid,POINT_Y,asset_id\r\n';
+
+  assert.equal(parseAssets(`${legacy}0042,608451,OLD-42,5442099`, path).assets[0].id, 'OLD-42');
+  assert.throws(() => parseAssets(`${legacy}0042,608451,,5442099`, path),
+    /line 2, column 3 \(assetid\): enter an asset ID/);
+  assert.equal(parseAssets(`${explicit}0042,608451,OLD-42,5442099,00042`, path).assets[0].id, '00042');
+  assert.throws(() => parseAssets(`${explicit}0042,608451,OLD-42,5442099,`, path),
+    /line 2, column 5 \(asset_id\): enter an asset ID/);
+});
+
+test('ArcGIS FACILITYID exports retain ID and coordinate validation', () => {
+  const exported = '\uFEFFOBJECTID,FACILITYID,POINT_X,POINT_Y\r\n';
+  const path = 'manholes.csv';
+
+  assert.throws(() => parseAssets(`${exported}17,00071,608451,5442099\r\n24,00071,608453,5442099`, path),
+    /line 3, column 2 \(facilityid\): duplicate asset ID/);
+  assert.throws(() => parseAssets(`${exported}17, \uFF1D00071,608451,5442099`, path),
+    /line 2, column 2 \(facilityid\): the ID starts like a spreadsheet formula/);
+  for (const coordinate of ['"608451,25"', '608\u202f451.25']) {
+    assert.throws(() => parseAssets(`${exported}17,00071,${coordinate},5442099`, path),
+      /line 2, column 3 \(POINT_X\): use a finite number in metres with a decimal point/);
+  }
+});
+
 test('asset CSV uses an ArcGIS POINT_X and POINT_Y pair only in place of easting and northing', () => {
   const exported = 'asset_id,POINT_X,POINT_Y\nPK-002,608459,5442093';
   const [{ x, y }] = parseAssets(exported, 'assets.csv').assets;

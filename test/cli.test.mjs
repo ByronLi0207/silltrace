@@ -72,6 +72,62 @@ test('indexed inlet lists work for ASCII masks and reject malformed later entrie
   assert.match(conflict.stderr, /choose one source option/);
 });
 
+test('ASCII mask details give a quarry tally without changing the grid', () => {
+  const pit = fileURLToPath(new URL('../examples/quarry-pit.asc', import.meta.url));
+  const args = [pit, '--source-xy', '608451,5442095', '--source-xy', '608461,5442095', '--level', '32', '--mask'];
+  const summary = run(...args, '--details');
+  const plain = run(...args);
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(summary.stdout, plain.stdout);
+  assert.match(summary.stdout, /\n1 1 0 0 0 1 1\n1 1 0 0 0 1 -9999\n0 0 0 0 0 0 0\n$/);
+  assert.equal(plain.stderr, 'Input NoData: -9999 (NODATA_VALUE)\n');
+  assert.equal(summary.stderr, 'Water level: 32\nGrid: 7 x 3 cells, 4 neighbors\nSource cells: (0, 0), (5, 0)\n'
+    + '7 cells connected, 3 low but isolated, 10 above the water, 1 missing elevation\n'
+    + 'Input NoData: -9999 (NODATA_VALUE)\n');
+});
+
+test('ASCII mask details handle a one-row BOM grid with NaN and two inlets', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'one-row.asc');
+  writeFileSync(path, '\uFEFFncols 7\r\nnrows 1\r\nxllcorner 0\r\nyllcorner 0\r\n'
+    + 'cellsize 1\r\nNODATA_VALUE NaN\r\n0 5 NaN 0 0 5 0\r\n');
+  const args = [path, '--source-xy', '0e-999,0.5', '--source-xy', '3.5,0.5', '--level', '0e-999', '--mask'];
+  const summary = run(...args, '--details');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.equal(summary.stdout, run(...args).stdout);
+  assert.match(summary.stdout, /\n1 0 -9999 1 1 0 0\n$/);
+  assert.match(summary.stderr, /^Water level: 0$/m);
+  assert.match(summary.stderr, /^Source cells: \(0, 0\), \(3, 0\)$/m);
+  assert.match(summary.stderr, /^3 cells connected, 1 low but isolated, 2 above the water, 1 missing elevation$/m);
+  assert.match(summary.stderr, /^Input NoData: NaN \(NODATA_VALUE\)$/m);
+});
+
+test('ASCII mask details keep a below-inlet tally and reject unrepresentable input', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'caf\u00e9.asc');
+  writeFileSync(path, 'ncols 2\nnrows 1\nxllcorner 0\nyllcorner 0\ncellsize 1\n0 -1\n');
+  const args = [path, '--mask', '--details'];
+  const summary = run(...args, '--source-xy', '0,0.5', '--level', '-1');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /\n0 0\n$/);
+  assert.match(summary.stderr, /^0 cells connected, 1 low but isolated, 1 above the water, 0 missing elevation$/m);
+
+  for (const [source, level, expected] of [
+    ['0,0.5', '-1e-999', /--level.*too small to represent/],
+    ['-1e-999,0.5', '0', /column 1 \(X\): coordinate is too small to represent/],
+    ['0,0.5', '2,0', /--level must be a number/],
+    ['0,0.5', '0x2', /--level.*decimal/],
+  ]) {
+    const rejected = run(...args, `--source-xy=${source}`, `--level=${level}`);
+    assert.equal(rejected.status, 2, `${source} at ${level}: ${rejected.stderr}`);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, expected);
+  }
+});
+
 test('a CSV NoData sentinel cannot make a gap through a ridge', (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));

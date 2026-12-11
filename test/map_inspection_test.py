@@ -52,10 +52,11 @@ class MapInspectionTest(unittest.TestCase):
             env={**os.environ, "LC_ALL": "C", "PROJ_NETWORK": "OFF"},
         )
 
-    def make_map(self, assets=ASSETS, dispatch=DISPATCH, coverage=COVERAGE, *options, crs="EPSG:3452"):
+    def make_map(self, assets=ASSETS, dispatch=DISPATCH, coverage=COVERAGE, *options, crs="EPSG:3452",
+                 parameters=PARAMETERS):
         return self.invoke([
             sys.executable, str(SCRIPT), str(assets), dispatch, coverage, OUTPUT,
-            "--crs", crs, *PARAMETERS, *options,
+            "--crs", crs, *parameters, *options,
         ])
 
     def assert_success(self, result):
@@ -197,6 +198,88 @@ class MapInspectionTest(unittest.TestCase):
                     self.assertFalse(self.output.exists())
                 finally:
                     (self.directory / filename).write_bytes(original)
+
+    def test_maps_both_reports_from_the_original_port_gdal_export(self):
+        assets = ROOT / "examples" / "port-electrical-export.csv"
+        dispatch, coverage = "port-dispatch.csv", "port-coverage.csv"
+        parameters = ("--levels", "1203,1204", "--elevation-unit", "m", "--vertical-datum", "Example datum")
+        for output, extra in ((dispatch, []), (coverage, ["--coverage-review"])):
+            result = self.invoke([
+                "node", str(ROOT / "bin" / "silltrace.mjs"), str(ROOT / "examples" / "drainage-basin.tif"),
+                "--source-xy", "608451,5442099", "--assets", str(assets),
+                *parameters, "--dispatch", *extra, "--report", output,
+            ])
+            self.assert_success(result)
+
+        result = self.make_map(assets, dispatch, coverage, crs="EPSG:26910", parameters=parameters)
+        self.assert_success(result)
+        self.assertEqual(result.stdout, "1 dispatch point and 2 coverage review points. Wrote inspection.gpkg.\n")
+        with fiona.open(self.output, layer="dispatch") as layer:
+            self.assertEqual(layer.crs.to_epsg(), 26910)
+            [point] = layer
+            self.assertEqual(point.geometry.coordinates, (608459, 5442093))
+            self.assertEqual(point.properties["asset_id"], "00121")
+            self.assertEqual(point.properties["work_order"], "00731")
+            self.assertEqual(point.properties["First connection level"], 1204)
+        with fiona.open(self.output, layer="coverage_review") as layer:
+            reasons = {point.properties["asset_id"]: point.properties["Coverage reason"] for point in layer}
+            self.assertEqual(reasons, {"00122": "Missing elevation", "00123": "Outside the DEM"})
+
+    def test_maps_one_gdal_row_with_bom_crlf_and_exact_zero(self):
+        access_road = "Caf\u00e9, east"
+        self.write(ASSETS, "Y,asset_id,X,work_order,access_road\r\n"
+                   f'5442093,00001,-0e-999,00731,"{access_road}"\r\n')
+        self.write(DISPATCH, "Asset ID,Work order,First connection level\r\n00001,00731,1.025\r\n")
+        self.write(COVERAGE, COVERAGE_HEADER)
+
+        self.assert_success(self.make_map(crs="EPSG:26910"))
+        with fiona.open(self.output, layer="dispatch") as layer:
+            [point] = layer
+            self.assertEqual(point.geometry.coordinates, (0, 5442093))
+            self.assertEqual(point.properties["asset_id"], "00001")
+            self.assertEqual(point.properties["work_order"], "00731")
+            self.assertEqual(point.properties["access_road"], access_road)
+
+    def test_maps_exact_coordinate_headers_before_gdal_aliases(self):
+        self.write(ASSETS, 'X,Y,asset_id,Easting (m),Northing (m)\r\n9,10,00001,"608,459",5442093\r\n')
+        self.write(COVERAGE, COVERAGE_HEADER)
+
+        self.assert_success(self.make_map(crs="EPSG:26910"))
+        with fiona.open(self.output, layer="dispatch") as layer:
+            [point] = layer
+            self.assertEqual(point.geometry.coordinates, (608459, 5442093))
+            self.assertEqual((point.properties["X"], point.properties["Y"]), ("9", "10"))
+
+    def test_rejects_incomplete_or_invalid_gdal_coordinates_before_writing(self):
+        gdal_header = "X,Y,asset_id\r\n"
+        cases = [
+            ("blank exact", "X,Y,asset_id,easting_m,northing_m\r\n608459,5442093,00001,,5442093\r\n",
+             "line 2, column 4 (easting_m): use a finite number"),
+            ("incomplete exact", "X,Y,asset_id,easting_m\r\n608459,5442093,00001,608461\r\n",
+             "line 1, column 5: add the missing northing_m"),
+            ("wrong unit", "X,Y,asset_id,easting_ftUS,northing_ftUS\r\n608459,5442093,00001,8,9\r\n",
+             "line 1, column 6: add the missing easting_m"),
+            ("partial pair", "X,asset_id\r\n608459,00001\r\n", "line 1, column 3: add the missing easting_m"),
+            ("competing alias", "X,Y,POINT_X,asset_id\r\n608459,5442093,9,00001\r\n",
+             "line 1, column 5: add the missing easting_m"),
+            ("blank alias", gdal_header + "608459,,00001\r\n", "line 2, column 2 (Y): use a finite number"),
+            ("digit grouping", gdal_header + '"608,459",5442093,00001\r\n',
+             "line 2, column 1 (X): use a finite number"),
+            ("decimal comma", gdal_header + '608459,"5442093,5",00001\r\n',
+             "line 2, column 2 (Y): use a finite number"),
+            ("nonbreaking space", gdal_header + "608\u202f459,5442093,00001\r\n",
+             "line 2, column 1 (X): use a finite number"),
+            ("underflow", gdal_header + "-1e-999,5442093,00001\r\n",
+             "line 2, column 1 (X): the number is too small to represent"),
+        ]
+        self.write(COVERAGE, COVERAGE_HEADER)
+        for name, data, message in cases:
+            with self.subTest(name=name):
+                self.write(ASSETS, data)
+                result = self.make_map(crs="EPSG:26910")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f"{ASSETS}: {message}", result.stderr)
+                self.assertFalse(self.output.exists())
 
     def test_maps_both_reports_from_the_monthly_screening(self):
         assets = ROOT / "examples" / "luling-jan-inspection.csv"
