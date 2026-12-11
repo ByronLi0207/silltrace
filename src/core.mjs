@@ -1,3 +1,5 @@
+import { decimalKey } from './decimal.mjs';
+
 export const MAX_CELLS = 250_000;
 export const MAX_DIMENSION = 1_000;
 export const MAX_CSV_BYTES = 8 * 1024 * 1024;
@@ -71,6 +73,7 @@ function splitCsvRow(row, limit) {
 /**
  * Parse a headerless, comma-separated raster with quoted thousands allowed.
  * Ignore one terminal line ending. A blank row is a missing cell in a one-column raster.
+ * A string NoData value is matched by decimal value before floating-point rounding.
  */
 export function parseGrid(text, {
   noData, maxCells = MAX_CELLS, maxDimension = MAX_DIMENSION, maxBytes = MAX_CSV_BYTES,
@@ -83,10 +86,26 @@ export function parseGrid(text, {
   const rows = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/, maxDimension + 2);
   if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop();
   const height = rows.length;
-  const widthRow = rows.find(row => row.trim() !== '') ?? rows[0];
-  const width = splitCsvRow(widthRow, maxDimension + 1).length;
-  checkSize(width, height, maxCells, maxDimension);
+  if (height > maxDimension) {
+    throw new RangeError(`Grid dimensions exceed the row limit at row ${maxDimension + 1}, column 1. `
+      + `Crop or resample the CSV grid to at most ${maxDimension} rows.`);
+  }
+  const widthRow = Math.max(0, rows.findIndex(row => row.trim() !== ''));
+  const width = splitCsvRow(rows[widthRow], maxDimension + 1).length;
+  if (width > maxDimension) {
+    throw new RangeError(`Grid dimensions exceed the column limit at row ${widthRow + 1}, column ${maxDimension + 1}. `
+      + `Crop or resample the CSV grid to at most ${maxDimension} columns.`);
+  }
+  if (width * height > maxCells) {
+    const row = Math.floor(maxCells / width) + 1;
+    const column = maxCells % width + 1;
+    throw new RangeError(`Grid exceeds the total cell limit at row ${row}, column ${column}. `
+      + `Crop or resample the CSV grid to at most ${maxCells} cells.`);
+  }
   const elevations = new Float64Array(width * height);
+  const sentinelKey = typeof noData === 'string' ? decimalKey(noData) : undefined;
+  const sentinelNumber = sentinelKey === undefined ? noData : Number(noData);
+  let hasElevation = false;
 
   for (let y = 0; y < height; y++) {
     if (rows[y].includes(';')) {
@@ -132,13 +151,19 @@ export function parseGrid(text, {
         throw new RangeError('Elevation at row ' + (y + 1) + ', column ' + (x + 1) +
           ' is too small to represent. Change the elevation units and use the same units for water levels.');
       }
-      if (value === noData) {
+      if (value === sentinelNumber && (sentinelKey === undefined || decimalKey(field) === sentinelKey)) {
         elevations[index] = NaN;
         continue;
       }
       checkElevation(value, y + 1, x + 1);
       elevations[index] = value;
+      hasElevation = true;
     }
+  }
+  if (!hasElevation) {
+    const hint = noData === undefined ? '' : ' Check the NoData value (--nodata in the CLI).';
+    throw new RangeError('Grid has no finite elevations starting at row 1, column 1.'
+      + hint + ' Export an area with valid elevations.');
   }
   return createGrid(width, height, elevations, maxCells, maxDimension);
 }

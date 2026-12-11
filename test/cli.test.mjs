@@ -48,6 +48,31 @@ test('a CSV NoData sentinel cannot make a gap through a ridge', (t) => {
   }
 });
 
+test('CSV NoData does not hide a distinct decimal that rounds to the same number', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'decimal-collision.csv');
+  writeFileSync(path, '-10000,-9998.9999999999994,NA\n-10000,-09.99900E+03,NA\n');
+  const result = run(path, '--source', '0,0', '--target', '1,0', '--nodata', '-9999', '--level', '-9998');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^At water level -9998: 3 cells connected, 0 low but isolated, 0 above the water, 3 missing elevation$/m);
+
+  const reverse = run(path, '--source', '0,0', '--target', '1,1', '--nodata', '-9998.9999999999994');
+  assert.equal(reverse.status, 0, reverse.stderr);
+  assert.match(reverse.stdout, /^Input NoData: -9998\.9999999999994 \(--nodata\)$/m);
+});
+
+test('a CSV crop containing only its sentinel explains how to restore usable data', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'empty-crop.csv');
+  writeFileSync(path, '-32768,-32768\n');
+  const result = run(path, '--source', '0,0', '--target', '1,0', '--nodata', '-32768');
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /no finite elevations.*row 1, column 1.*check the NoData value.*--nodata.*area with valid elevations/i);
+});
+
 test('an ESRI ASCII DEM uses its header NoData and upper-left grid order', (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -70,6 +95,24 @@ test('an ESRI ASCII DEM uses its header NoData and upper-left grid order', (t) =
   assert.equal(mask.stderr.trim(), 'Input NoData: -12345 (NODATA_VALUE)');
 });
 
+test('the ESRI ASCII map summary shows the exact threshold near the requested level', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'saddle.asc');
+  writeFileSync(path, 'NCOLS 3\nNROWS 1\nXLLCORNER 15\nYLLCORNER -2\nCELLSIZE 0.5\nNODATA_VALUE -9999\n1 2.2504 0\n');
+  const args = [path, '--source-xy', '15.25,-1.75', '--target-xy', '16.25,-1.75'];
+
+  const below = run(...args, '--level', '2.25');
+  assert.equal(below.status, 0, below.stderr);
+  assert.match(below.stdout, /^Connects at water level: 2\.2504$/m);
+  assert.match(below.stdout, /^Target \(2, 0\) at water level 2\.25: low but isolated$/m);
+
+  const exact = run(...args, '--level', '2.2504');
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.match(exact.stdout, /^Connects at water level: 2\.2504$/m);
+  assert.match(exact.stdout, /^Target \(2, 0\) at water level 2\.2504: connected$/m);
+});
+
 test('the CLI accepts CSV above the former side and cell limits', (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -79,6 +122,26 @@ test('the CLI accepts CSV above the former side and cell limits', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^Grid: 1001 x 251 cells, 4 neighbors$/m);
   assert.match(result.stdout, /^At water level 0: 251251 cells connected, 0 low but isolated, 0 above the water, 0 missing elevation$/m);
+});
+
+test('oversized CSV exports identify the first cell beyond each limit', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const row = `${'0,'.repeat(9999)}0\n`;
+  for (const [name, csv, diagnostic] of [
+    ['columns', '0,'.repeat(10000) + '0\n', /row 1, column 10001.*crop.*10000 columns/i],
+    ['rows', '0\r\n'.repeat(10001), /row 10001, column 1.*crop.*10000 rows/i],
+    ['cells', row.repeat(401), /row 401, column 1.*crop.*4000000 cells/i],
+  ]) {
+    await t.test(name, () => {
+      const path = join(scratch, `${name}.csv`);
+      writeFileSync(path, csv);
+      const result = run(path, '--source', '0,0', '--target', '0,0');
+      assert.equal(result.status, 2);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, diagnostic);
+    });
+  }
 });
 
 test('out-of-range target coordinates identify each number and its valid range', () => {

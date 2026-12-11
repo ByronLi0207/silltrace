@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import packageInfo from '../package.json' with { type: 'json' };
 import { MAX_ASCII_BYTES, parseAsciiGrid } from '../src/ascii-grid.mjs';
 import { cellClass, parseGrid, solve, summarize, trace, waterLevelForGrid } from '../src/core.mjs';
+import { decimalKey } from '../src/decimal.mjs';
 import { routeCsv } from '../src/export.mjs';
 import { geoTiffMask, geoTiffThresholds } from '../src/geotiff-mask.mjs';
 import { asciiMask, mapToCell, readGeoTiff } from '../src/geotiff.mjs';
@@ -180,11 +181,12 @@ let csvNoData;
 if (values.nodata !== undefined) {
   if (geoTiff || ascii) fail('--nodata is for elevation CSV files. Use the NoData setting embedded in the raster.', false);
   const field = values.nodata.trim();
-  csvNoData = Number(field);
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(field) || !Number.isFinite(csvNoData)
-      || (csvNoData === 0 && /[1-9]/.test(field.split(/e/i, 1)[0]))) {
+  const number = Number(field);
+  const key = decimalKey(field);
+  if (key === undefined || !Number.isFinite(number) || (number === 0 && key !== '0')) {
     fail('--nodata must be a finite decimal number, as in --nodata -9999.', false);
   }
+  csvNoData = field;
 }
 const level = values.level === undefined ? undefined : Number(values.level);
 if (level !== undefined && (!values.level.trim() || !Number.isFinite(level))) {
@@ -453,7 +455,7 @@ if (screening) {
     console.log(`Connects at water level ${displayedElevation(route.level)}${unit}. Wrote ${outputRoute}.`);
   }
 } else if (usesMapCoordinates && !values.details) {
-  console.log(route ? `Connects at water level: ${displayedElevation(route.level)}`
+  console.log(route ? `Connects at water level: ${displayedConnectionLevel(route.level)}`
     : `The target cannot be reached from ${coordinates ? 'any source' : 'the source'} at any water level.`);
   if (level !== undefined) printLevelCounts(result, level);
 } else {
@@ -480,7 +482,8 @@ if (screening) {
 
 if (asciiNoData || csvNoData !== undefined) {
   const origin = asciiNoData ? asciiNoData.field ?? 'ESRI ASCII default' : '--nodata';
-  const value = asciiNoData ? asciiNoData.value : csvNoData;
+  let value = asciiNoData ? asciiNoData.value : Number(csvNoData);
+  if (!asciiNoData && decimalKey(csvNoData) !== decimalKey(String(value))) value = csvNoData;
   const print = values.route || values.mask ? console.error : console.log;
   print(`Input NoData: ${value} (${origin})`);
 }

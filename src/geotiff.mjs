@@ -6,9 +6,10 @@ const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_CELLS = 4_000_000;
 const MAX_DIMENSION = 10_000;
 const ASCII_NO_DATA = -9999;
+const COPY_HINT = 'Copy the complete GeoTIFF again or re-export the DEM.';
 const TAG = {
   subfileType: 254, width: 256, height: 257, bits: 258, compression: 259,
-  photometric: 262, stripOffsets: 273, orientation: 274, samples: 277,
+  photometric: 262, fillOrder: 266, stripOffsets: 273, orientation: 274, samples: 277,
   rowsPerStrip: 278, stripBytes: 279, predictor: 317, tileWidth: 322,
   tileHeight: 323, tileOffsets: 324, tileBytes: 325, subDirectories: 330,
   sampleFormat: 339, pixelScale: 33550, tiepoint: 33922, transform: 34264,
@@ -20,7 +21,7 @@ const TIFF_TYPES = {
 };
 
 function region(bytes, offset, length, label) {
-  if (offset + length > bytes.length) throw new Error(`${label} extends beyond the end of the file.`);
+  if (offset + length > bytes.length) throw new Error(`${label} extends beyond the end of the file. ${COPY_HINT}`);
   return bytes.subarray(offset, offset + length);
 }
 
@@ -211,6 +212,12 @@ export function float32NoDataMatches(value, noData) {
   return value === noData || difference < 2 * Math.fround(2 ** -23 * sum);
 }
 
+function reverseByteBits(byte) {
+  const nibbles = (byte >>> 4) | ((byte & 0x0f) << 4);
+  const pairs = ((nibbles & 0xcc) >>> 2) | ((nibbles & 0x33) << 2);
+  return ((pairs & 0xaa) >>> 1) | ((pairs & 0x55) << 1);
+}
+
 function decodeLzw(bytes, expected, label) {
   const clear = 256;
   const end = 257;
@@ -239,7 +246,7 @@ function decodeLzw(bytes, expected, label) {
     return (pending >>> available) & ((1 << width) - 1);
   }
 
-  const invalid = `${label} has invalid LZW data.`;
+  const invalid = `${label} has invalid LZW data. ${COPY_HINT}`;
   if (readCode() !== clear) throw new Error(invalid);
   for (;;) {
     const code = readCode();
@@ -264,7 +271,7 @@ function decodeLzw(bytes, expected, label) {
       entry = prefixes[entry];
     }
     firstByte = entry;
-    if (written + length + 1 > expected) throw new Error(`${label} must decode to ${expected} bytes.`);
+    if (written + length + 1 > expected) throw new Error(`${label} must decode to ${expected} bytes. ${COPY_HINT}`);
     output[written++] = firstByte;
     while (length > 0) output[written++] = reversed[--length];
 
@@ -290,6 +297,10 @@ function readSamples(bytes, directory, littleEndian, width, height) {
   if (![1, 5, 8, 32946].includes(compression)) {
     throw new Error('GeoTIFF compression must be None, LZW, or Deflate. Re-export with Deflate compression '
       + '(GDAL: gdal_translate -co COMPRESS=DEFLATE input.tif output.tif).');
+  }
+  const fillOrder = scalar(TAG.fillOrder, 1);
+  if (fillOrder !== 1 && fillOrder !== 2) {
+    throw new Error(`GeoTIFF FillOrder must be 1 or 2. ${COPY_HINT}`);
   }
   const predictor = scalar(TAG.predictor, 1);
   if (predictor !== 1 && predictor !== (floating ? 3 : 2)) {
@@ -341,6 +352,8 @@ function readSamples(bytes, directory, littleEndian, width, height) {
       throw new Error(`${label} has invalid sample offsets or byte counts. Re-export the DEM.`);
     }
     let block = region(bytes, offsets[index], byteCounts[index], label);
+    // FillOrder reverses the bits within each stored byte independently of TIFF byte order.
+    if (fillOrder === 2) block = block.map(reverseByteBits);
     if (compression === 5) {
       block = decodeLzw(block, expected, label);
     } else if (compression !== 1) {
@@ -350,7 +363,7 @@ function readSamples(bytes, directory, littleEndian, width, height) {
         throw new Error(`${label} has invalid Deflate data.`);
       }
     }
-    if (block.length !== expected) throw new Error(`${label} must decode to ${expected} bytes.`);
+    if (block.length !== expected) throw new Error(`${label} must decode to ${expected} bytes. ${COPY_HINT}`);
     const data = new DataView(block.buffer, block.byteOffset, block.length);
     const sample = new DataView(new ArrayBuffer(4));
     for (let y = 0; y < usedRows; y++) {

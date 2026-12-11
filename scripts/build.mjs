@@ -23,6 +23,7 @@ export const publishFiles = new Map([
   ['ui/app.mjs', 'ui/app.mjs'],
   ['ui/visuals.mjs', 'ui/visuals.mjs'],
   ['src/core.mjs', 'src/core.mjs'],
+  ['src/decimal.mjs', 'src/decimal.mjs'],
   ['src/export.mjs', 'src/export.mjs'],
   ['src/presets.mjs', 'src/presets.mjs'],
   ['src/raster-metadata.mjs', 'src/raster-metadata.mjs'],

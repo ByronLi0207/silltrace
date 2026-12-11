@@ -10,6 +10,8 @@ const cli = fileURLToPath(new URL('../bin/silltrace.mjs', import.meta.url));
 const drainage = fileURLToPath(new URL('../examples/drainage-basin.tif', import.meta.url));
 const twoInlets = fileURLToPath(new URL('../examples/two-inlets.tif', import.meta.url));
 const point = fileURLToPath(new URL('./fixtures/point-float32-deflate.tif', import.meta.url));
+const lzwRidge = fileURLToPath(new URL('./fixtures/ridge-float32-lzw.tif', import.meta.url));
+const lzwReversed = fileURLToPath(new URL('./fixtures/reversed-bit-order-lzw.tif', import.meta.url));
 const sherman = fileURLToPath(new URL('../data/source/sherman-island-3dep.tif', import.meta.url));
 const luling = fileURLToPath(new URL('../examples/luling.tif', import.meta.url));
 const run = (...args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
@@ -77,13 +79,31 @@ function assertRegistration(input, output, preserveNoData = true) {
 test('the CLI reads tiled LZW Float32 elevations, a ridge gap, and NoData', () => {
   // GDAL wrote this 30 x 30 grid as 16 x 16 tiles with floating-point prediction.
   // Both sides are below 3 m, and the only pass through the ridge is at 4.625 m.
-  const input = fileURLToPath(new URL('./fixtures/ridge-float32-lzw.tif', import.meta.url));
-  const { status, stdout, stderr } = run(input, '--source-xy', '608451,5442099',
+  const { status, stdout, stderr } = run(lzwRidge, '--source-xy', '608451,5442099',
     '--target', '29,29', '--level', '3', '--details');
   assert.equal(status, 0, stderr);
   assert.match(stdout, /^Connects at water level: 4\.625$/m);
   assert.match(stdout, /^Highest cell on the route: \(14, 15\)$/m);
   assert.match(stdout, /^At water level 3: 419 cells connected, 450 low but isolated, 30 above the water, 1 missing elevation$/m);
+});
+
+test('the CLI reads LZW GeoTIFFs with least-significant-bit fill order', () => {
+  // Pillow wrote a single LZW strip with TIFF FillOrder=2 and the following Float32 rows:
+  // 1, 2, 3.5, NoData; 1, 9, 2, 3.
+  const { status, stdout, stderr } = run(lzwReversed, '--source-xy', '10.5,19.5',
+    '--target-xy', '13.5,18.5', '--level', '3.5');
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^Connects at water level: 3\.5$/m);
+  assert.match(stdout, /^At water level 3.5: 6 cells connected, 0 low but isolated, 1 above the water, 1 missing elevation$/m);
+});
+
+test('a truncated LZW tile identifies its raster location and how to recover', (t) => {
+  const input = join(scratch(t), 'incomplete.tif');
+  writeFileSync(input, readFileSync(lzwRidge).subarray(0, -2));
+  const { status, stdout, stderr } = run(input, '--source', '0,0', '--target', '29,29');
+  assert.equal(status, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /tile at row 17, column 17 extends beyond the end of the file\. Copy the complete GeoTIFF again or re-export the DEM\./);
 });
 
 test('the CLI rejects malformed LZW GeoTIFF blocks', (t) => {
@@ -98,7 +118,7 @@ test('the CLI rejects malformed LZW GeoTIFF blocks', (t) => {
     '--level', '1203', '--mask-tif', join(directory, 'mask.tif'));
   assert.equal(status, 2);
   assert.equal(stdout, '');
-  assert.match(stderr, /GeoTIFF (?:strip|tile) at row 1, column 1 has invalid LZW data\./);
+  assert.match(stderr, /GeoTIFF (?:strip|tile) at row 1, column 1 has invalid LZW data\. Copy the complete GeoTIFF again or re-export the DEM\./);
 });
 
 test('a 700 by 700 DEM preserves its cells, berm, and registration in both GeoTIFF outputs', (t) => {
