@@ -56,12 +56,11 @@ let values, positionals, tokens;
 const args = process.argv.slice(2);
 // parseArgs treats a separate value starting with a dash as an option.
 for (let index = 0; index < args.length && args[index] !== '--'; index++) {
+  const option = args[index];
   const next = args[index + 1];
-  if (args[index] === '--level' && next?.startsWith('-') && Number.isFinite(Number(next))) {
-    args.splice(index, 2, `--level=${next}`);
-  } else if (args[index] === '--levels' && next?.startsWith('-') && !next.startsWith('--')) {
-    args.splice(index, 2, `--levels=${next}`);
-  } else if (args[index] === '--source-xy' || args[index] === '--target-xy') {
+  if ((option === '--level' || option === '--levels') && next?.startsWith('-') && !next.startsWith('--')) {
+    args.splice(index, 2, `${option}=${next}`);
+  } else if (option === '--source-xy' || option === '--target-xy') {
     if (next === undefined || next.startsWith('--')) args[index] += '=';
     else if (next.startsWith('-')) args.splice(index, 2, `${args[index]}=${next}`);
   }
@@ -171,7 +170,9 @@ for (const [option, label] of [['elevation-unit', elevationUnit], ['vertical-dat
 }
 const parameters = { dem: basename(path), elevationUnit, verticalDatum };
 const level = values.level === undefined ? undefined : Number(values.level);
-if (level !== undefined && (!values.level.trim() || !Number.isFinite(level))) fail('--level must be a number');
+if (level !== undefined && (!values.level.trim() || !Number.isFinite(level))) {
+  fail('--level must be a number. Use a decimal point for fractions, as in --level 1.25.', false);
+}
 if (!screening && values.levels !== undefined) fail('Use --levels with --assets and --report.');
 
 let reportFormat, reportLevels;
@@ -326,6 +327,12 @@ function displayedElevation(value) {
   return rounded === 0 ? Number(value.toPrecision(3)) : rounded;
 }
 
+function displayedConnectionLevel(value) {
+  const rounded = displayedElevation(value);
+  if (geoTiff || level === undefined) return rounded;
+  return level >= Math.min(value, rounded) && level <= Math.max(value, rounded) ? value : rounded;
+}
+
 function printLevelCounts(result, level) {
   if (usesMapCoordinates) {
     const status = cellClass(grid.elevations[target], result.levels[target], waterLevelForGrid(grid, level));
@@ -428,7 +435,7 @@ if (screening) {
     const from = coordinates ? 'any source' : 'the source';
     console.log(`The target cannot be reached from ${from} at any water level.`);
   } else {
-    console.log(`Connects at water level: ${displayedElevation(route.level)}`);
+    console.log(`Connects at water level: ${displayedConnectionLevel(route.level)}`);
     console.log(`Highest cell on the route: ${at(route.bottleneck)}`);
     console.log('To see the route cells, rerun with --route > route.csv and open route.csv.');
     console.log(`Target elevation: ${displayedElevation(grid.elevations[target])}`);

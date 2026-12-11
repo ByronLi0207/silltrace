@@ -79,6 +79,33 @@ test('a negative water level can follow --level as a separate argument', () => {
   assert.match(stdout, /^At water level -2\.5: /m);
 });
 
+test('water levels with a decimal comma get a decimal-point example', () => {
+  for (const level of ['1,775', '-1,775']) {
+    const { status, stdout, stderr } = run(grid, '--source', '5,60', '--target', '150,60', '--level', level);
+    assert.equal(status, 2);
+    assert.equal(stdout, '');
+    assert.match(stderr, /--level.*decimal point.*--level 1\.25/i);
+  }
+});
+
+test('the summary keeps the exact connection level when the tested level is on the rounding boundary', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const path = join(scratch, 'sill.csv');
+  for (const [spill, level, connected, isolated, above] of [
+    ['1.7754', '1.775', 1, 1, 1],
+    ['1.7754', '1.7754', 3, 0, 0],
+    ['1.7756', '1.7758', 3, 0, 0],
+  ]) {
+    writeFileSync(path, `1,${spill},1\n`);
+    const { status, stdout, stderr } = run(path, '--source', '0,0', '--target', '2,0', '--level', level);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.includes(`Connects at water level: ${spill}\n`), stdout);
+    const counts = `${connected} cells connected, ${isolated} low but isolated, ${above} above the water`;
+    assert.ok(stdout.includes(`At water level ${level}: ${counts}`), stdout);
+  }
+});
+
 test('missing cells used for route endpoints explain which cell to replace', (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'silltrace-cli-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));

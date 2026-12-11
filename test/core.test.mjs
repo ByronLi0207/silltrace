@@ -93,6 +93,16 @@ test('parseGrid explains how to fix a header in the elevation grid', () => {
   assert.throws(() => parseGrid(csv), /row 1, column 1.*remove.*header/i);
 });
 
+test('parseGrid explains how to re-export a semicolon-delimited grid', () => {
+  const csv = '\uFEFF1,44;1,58;"NA";\r\n1,32;1,52;1,7754;\r\n';
+  assert.throws(() => parseGrid(csv), /row 1.*semicolons.*export.*commas between cells.*decimal point/i);
+});
+
+test('parseGrid tells spreadsheet users how to write a quoted missing cell', () => {
+  assert.throws(() => parseGrid('1.44,"NA"\r\n1.32,1.52\r\n'),
+    /row 1, column 2.*leave.*NA unquoted/i);
+});
+
 test('parseGrid reads quoted thousands as one elevation per field', () => {
   const grid = parseGrid('\uFEFF"1,250","12,480","+1,250.5"\r\n"-123,456,789.25",NA,"1,005"\r\n');
   assert.equal(grid.width, 3);

@@ -87,6 +87,10 @@ export function parseGrid(text) {
   const elevations = new Float64Array(width * height);
 
   for (let y = 0; y < height; y++) {
+    if (rows[y].includes(';')) {
+      throw new RangeError('Grid row ' + (y + 1) + ' contains semicolons. ' +
+        'Export with commas between cells and use a decimal point in elevations, as in 1.25.');
+    }
     const fields = splitCsvRow(rows[y], width + 1);
     const headerHint = y === 0 ? ' Remove the header row if present.' : '';
     for (let x = 0; x < fields.length; x++) {
@@ -94,7 +98,8 @@ export function parseGrid(text) {
       const field = fields[x].trim();
       if (!QUOTED_THOUSANDS.test(field)) {
         throw new RangeError('Invalid quoted elevation at row ' + (y + 1) + ', column ' + (x + 1) +
-          '. Use a decimal point, as in 0.125. For quoted thousands, start with 1 to 3 digits and no leading zero, ' +
+          '. Leave plain numbers and NA unquoted. Use a decimal point, as in 0.125. ' +
+          'For quoted thousands, start with 1 to 3 digits and no leading zero, ' +
           'followed by groups of three digits, as in "1,250.5".' + headerHint);
       }
       fields[x] = field.slice(1, -1).replaceAll(',', '');

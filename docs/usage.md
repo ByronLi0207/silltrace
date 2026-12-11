@@ -22,10 +22,10 @@ The [Sherman Island example](../README.md#find-when-water-reaches-a-cell) uses f
 | --- | --- | --- |
 | `--source`, `--target` | cells as `COL,ROW`, counted from zero at the top left | required |
 | `--neighbors` | `4` crosses shared edges, `8` also crosses shared corners, even between two missing cells | 4 |
-| `--level` | count cells by connection status at this level, with missing elevations counted separately | |
+| `--level` | count cells by connection status at this level (use a decimal point, as in `1.25`) | |
 | `--route` | print the route as CSV instead of the summary | |
 
-The terminal summary rounds the connection level and target elevation to three decimal places. Values that would round to zero use up to three significant digits. The route CSV and GeoJSON keep full precision.
+The terminal summary rounds the connection level and target elevation to three decimal places. Values that would round to zero use up to three significant digits. For an elevation CSV, the summary shows the exact connection level if `--level` is at or between the rounded and exact levels. The route CSV and GeoJSON keep full precision.
 
 A target with no elevation exits with status `2` for both the summary and `--route`.
 
@@ -427,7 +427,7 @@ Use that GeoTIFF in [Save first connection levels](#save-first-connection-levels
 
 ## Prepare an elevation CSV
 
-A CSV contains one grid row per line with the same number of fields on every row. Remove headers and attribute columns. Use a decimal point. If you use thousands separators, group digits in threes from the right before the decimal point and put the entire field in double quotes. For example, `"1,234.5"` and `1234.5` give the same elevation, and each takes up one column.
+A CSV contains one grid row per line with the same number of fields on every row. Remove headers, attribute columns, and blank worksheet columns outside the surveyed grid. Export with commas between cells and decimal points in elevations. Leave plain numbers and `NA` unquoted. If you use thousands separators, group digits in threes from the right and put the entire field in double quotes. For example, `"1,234.5"` and `1234.5` each take up one cell.
 
 To keep a missing cell in place, use an empty field or `NA`. Use `NA` in each column of a fully missing row. Missing cells block water. CSV files can be up to 8 MiB, and grids can have up to 250,000 cells and 1,000 cells per side.
 
