@@ -12,6 +12,8 @@ Choose **Import CSV** to open your own grid. The lowest cell is marked as a temp
 
 For offline use, save the [single-file workbench](https://byronli0207.github.io/silltrace/silltrace.html) with Save Link As and open the HTML file from disk.
 
+To build an offline copy yourself, run `npm run build` and open `dist/silltrace.html`.
+
 ## Choose cells and neighbors
 
 The [Sherman Island example](../README.md#find-when-water-reaches-a-cell) uses four neighbors. Add `--neighbors 8` to let water cross shared corners.
@@ -67,7 +69,7 @@ Redirect the same output to save it.
 node bin/silltrace.mjs data/sherman-island.csv --source 5,60 --target 150,60 --route > route.csv
 ```
 
-The route CSV header is `step,column,row,elevation,source,target,spill_point`. The full-grid mapping script in `data/README.md` expects the workbench's **Export CSV** output, which also has `connection_level`, `status`, and `water_level`.
+The `spill_point` column marks the first cell at the route's highest elevation with `1`.
 
 To place the route in GIS, use the original raster transform `(origin_x, column_x, row_x, origin_y, column_y, row_y)`. Set `u = column + 0.5` and `v = row + 0.5` using the zero-based indices. Compute each cell center as follows.
 
@@ -106,7 +108,7 @@ Save the output above to a file.
 node bin/silltrace.mjs examples/drainage-basin.tif --source 0,0 --level 1203 --mask > connected.asc
 ```
 
-Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData.
+Open `connected.asc` in your GIS and assign it the source CRS (EPSG:26910 here). Values are 1 for connected cells, 0 for other valid cells, and -9999 for NoData (cells with no elevation).
 
 For `--mask`, use a self-contained, north-up GeoTIFF with square cells and embedded georeferencing. Use `--neighbors 8` for diagonal connections or `--target` in place of `--mask` for the usual route summary.
 
@@ -180,7 +182,7 @@ node bin/silltrace.mjs examples/two-inlets.tif --source-xy 608452.5,5442087.5 --
 Use `X,Y` in the DEM's CRS and repeat `--source-xy` for multiple inlets. `--mask-tif` also accepts `--source COL,ROW`.
 Use a self-contained GeoTIFF with an embedded affine transform. Open `connected.tif` alongside the DEM in GIS. The mask keeps the DEM's transform and CRS tags.
 
-The output has one Float32 band. Connected cells are 1 and other valid cells are 0. Missing cells keep their NoData value unless GDAL would read 0 or 1 as missing. In that case, the mask uses -9999. Untagged missing cells use NaN.
+The output has one Float32 band. Connected cells are 1 and other valid cells are 0. The mask keeps the DEM's NoData value for missing cells. If that value is 0, 1, or close enough for GDAL to confuse it with either, the mask uses `-9999`. If the DEM has no NoData tag, the mask writes missing cells as `NaN`.
 
 ### Show mask details
 
@@ -228,7 +230,9 @@ First connection levels for 29 of 30 cells. Wrote first-labeled.tif.
 6 cells connected at water level 1203. Wrote connected-labeled.tif.
 ```
 
-The threshold GeoTIFF gives the first water level that reaches each cell. Missing and unreachable cells are NoData. The mask shows which cells connect at the chosen level. Both files keep the source grid and CRS. The threshold file records the inlet cells and neighbor rule. Supply the unit and vertical datum to record both labels. With those labels, the mask also records the inlet cells, neighbor rule, and water level.
+The threshold GeoTIFF gives the first water level that reaches each cell. Missing and unreachable cells are NoData. The mask shows which cells connect at the chosen level. Both files keep the source grid and CRS.
+
+The threshold file always records the inlet cells and neighbor rule. The mask records the inlet cells, neighbor rule, and water level when you give either `--elevation-unit` or `--vertical-datum`. Both files record any labels you supply.
 
 ### Screen facilities at one water level
 
@@ -270,13 +274,20 @@ Use `--report screening-levels.md` for Markdown. It shows ground elevations and 
 | DEMO-02 | 1201 | 1204 | 1203 | Low but isolated |
 | DEMO-02 | 1201 | 1204 | 1204 | Connected |
 
-Give each asset a unique `asset_id`. For a DEM in metres, use `easting_m` and `northing_m` in the DEM's projected CRS. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The CSV copies `asset_type` as text. It labels `survey_date` as `Survey date` and `inspection_date` as `Inspection date`. If both date columns are present, it uses `survey_date`. An ID that starts like a spreadsheet formula gets a row and column error.
+Give each asset a unique `asset_id`. For a DEM in metres, use `easting_m` and `northing_m` in the DEM's projected CRS. Header case and surrounding spaces are ignored. Quote coordinates with thousands separators and use a decimal point. Blank lines are allowed. The CSV copies `asset_type` as text. It labels `survey_date` as `Survey date` and `inspection_date` as `Inspection date`. If both date columns are present, it uses `survey_date`.
+
+Silltrace rejects asset IDs that start with `=`, `+`, `-`, or `@` or their full-width forms, even after leading spaces. A spreadsheet can read these IDs as formulas. The error gives the CSV line and column.
 
 Each asset has one row per requested level. Outside cells and cells with missing elevation keep their rows and get an explanatory status. An empty first connection level means no level could be calculated for that asset. The CSV includes the report metadata on each row and skips columns that are empty for the whole report. The CSV opens directly in Excel. For numeric IDs with leading zeros, import the `Asset ID` column as text to preserve their display.
 
 ### Join screening results in QGIS
 
-For a GeoPackage with work orders, access roads, and crew assignments, load `screening.csv` from the [one-level example](#screen-facilities-at-one-water-level) as **Delimited Text** with **No geometry** in QGIS, then use [Join attributes by field value](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeneral.html#join-attributes-by-field-value) to match the original facility point layer's `asset_id` to the report's `Asset ID`, copy `Water level`, `First connected at`, and `Status`, and save the joined layer.
+Add the screening results to your facility layer in QGIS.
+
+1. Load `screening.csv` from the [one-level example](#screen-facilities-at-one-water-level) as **Delimited Text** with **No geometry**.
+2. Run [Join attributes by field value](https://docs.qgis.org/3.44/en/docs/user_manual/processing_algs/qgis/vectorgeneral.html#join-attributes-by-field-value). Match the facility layer's `asset_id` to the report's `Asset ID`.
+3. Copy `Water level`, `First connected at`, and `Status` to the facility layer.
+4. Save the joined layer.
 
 For a CSV with several levels, use **Extract by expression** to keep one row per asset at the chosen level, such as `"Water level" = 1` in `luling-screening.csv`, before joining by `Asset ID`.
 
@@ -383,7 +394,9 @@ This is static connectivity of a surface. It omits water volume, flow, timing, t
 
 Missing cells block water. See the [CSV limits](#prepare-an-elevation-csv) and [GeoTIFF limits](#geotiff-requirements).
 
-## Run the browser tests
+## For maintainers
+
+### Run the browser tests
 
 Run these commands from the repository root with Chrome installed.
 
@@ -392,4 +405,4 @@ npm test && npm run build
 npm --prefix tools/browser ci && npm --prefix tools/browser test
 ```
 
-The build writes the site to `dist/`. Open `dist/silltrace.html` directly for offline use. The second line exercises the site and the offline page in an installed copy of Chrome.
+The build writes the site to `dist/`. The second line tests the site and the offline page in Chrome.

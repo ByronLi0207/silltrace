@@ -92,6 +92,8 @@ Use **Export JSON** to save the georeferencing alongside the target and sources,
 
 Select **Sherman Island** in the workbench at its starting level of 1.6 m with four neighbors. Choose **Export CSV** and save the downloaded `silltrace-sherman.csv` in `.artifacts/` in the repository root. Create that directory first with `mkdir -p .artifacts`.
 
+The mapping script needs the full-grid export's `connection_level`, `status`, and `water_level` columns.
+
 Run the following from the repository root with Python 3. The results CSV uses zero-based `column` and `row` indices. The sidecar's six affine coefficients map pixel corners to projected coordinates. Adding 0.5 to each index gives the cell center and retains the rotation terms for rasters with rotated axes.
 
 ```sh

@@ -58,5 +58,8 @@ test('the route guide matches the CLI CSV and avoids the full-grid script', () =
   const [header, ...rows] = stdout.trimEnd().split('\n');
   assert.equal(header, 'step,column,row,elevation,source,target,spill_point');
   assert.equal(rows.length, 222);
-  assert.ok(section.includes(`\`${header}\``), `The route guide should list the CSV header: ${header}`);
+  const [, documentedRows] = section.match(/^```csv\n([\s\S]+?)\n```$/m) ?? [];
+  assert.ok(documentedRows, 'The route CSV example is missing.');
+  const example = documentedRows.split('\n');
+  assert.deepEqual(example, [header, ...rows.slice(0, example.length - 1)]);
 });
